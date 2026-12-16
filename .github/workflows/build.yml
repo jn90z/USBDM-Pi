@@ -4,7 +4,7 @@ name: Pico firmware build
 # qualification is complete. Manual runs also support diagnostic builds.
 on:
   push:
-    branches: [feature/modernization]
+    branches: [main, feature/modernization]
   workflow_dispatch:
 
 permissions:

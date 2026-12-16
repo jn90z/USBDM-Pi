@@ -82,4 +82,4 @@ Qualification sequence:
 6. Only after qualification use an original authorized target; stop on security errors, never erase or unsecure it.
 7. Test replacement programming separately.
 
-No customer firmware, photos, board details, logs, or local machine paths belong in Git. The companion [modernization branch](https://github.com/jn90z/USBDM-Pi/tree/feature/modernization) has produced successful experimental UF2 builds; [build #39](https://github.com/jn90z/USBDM-Pi/actions/runs/49730096467) passed four host regression suites. Physical testing remains pending. Follow its [qualification guide](https://github.com/jn90z/USBDM-Pi/blob/feature/modernization/docs/HARDWARE-QUALIFICATION.md).
+No customer firmware, photos, board details, logs, or local machine paths belong in Git. The historical [combined build](https://github.com/jn90z/NXP-MC9S08QG8-firmware-re/actions/runs/49822846474) passed host regression suites and native runtime validation. Initial physical USB enumeration has passed on one workstation; target testing remains pending. This fork's main branch is now the active baseline. Follow the [qualification guide](../docs/HARDWARE-QUALIFICATION.md).

@@ -9,7 +9,7 @@ Start with Pico SDK 1.5.1 as a legacy compatibility candidate, not a verified su
 ```powershell
 git clone --branch 1.5.1 --recursive https://github.com/raspberrypi/pico-sdk.git
 $env:PICO_SDK_PATH = (Resolve-Path ./pico-sdk).Path
-git clone --branch feature/modernization https://github.com/jn90z/USBDM-Pi.git
+git clone --branch main https://github.com/jn90z/USBDM-Pi.git
 cd USBDM-Pi
 cmake -S . -B build -G Ninja -DPICO_BOARD=pico
 cmake --build build

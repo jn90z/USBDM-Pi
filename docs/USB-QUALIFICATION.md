@@ -22,7 +22,7 @@ The firmware implements the Microsoft OS 1.0 compatible-ID request (0x30, index 
 
 ## Install an experimental build
 
-1. Open https://github.com/jn90z/NXP-MC9S08QG8-firmware-re/actions and choose a successful run for the intended commit.
+1. Open https://github.com/jn90z/USBDM-Pi/actions and choose a successful run for the intended commit.
 2. Download and unzip the combined artifact. Compare `Get-FileHash .\firmware\usbdm-pi.uf2 -Algorithm SHA256` against SHA256SUMS.txt.
 3. With all target wires removed, hold BOOTSEL while plugging in a USB data cable. Release BOOTSEL when RPI-RP2 appears.
 4. Copy usbdm-pi.uf2 to the RPI-RP2 drive. The Pico should reboot.

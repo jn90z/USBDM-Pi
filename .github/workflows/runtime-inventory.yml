@@ -1,7 +1,7 @@
 name: Vendor runtime inventory
 on:
   push:
-    branches: [feature/modernization]
+    branches: [main, feature/modernization]
     paths:
       - '.github/workflows/runtime-inventory.yml'
       - 'tools/Test-NativeRuntime.ps1'
