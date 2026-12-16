@@ -7,6 +7,12 @@
 #define USBDM_READ_ONLY 1
 #endif
 
+/* Bench output diagnostics are opt-in until the host controls and
+ * electrical qualification are complete. This flag never enables writes. */
+#ifndef USBDM_ENABLE_DIAGNOSTICS
+#define USBDM_ENABLE_DIAGNOSTICS 0
+#endif
+
 //--------------------------------------------------------------------+
 // BDM CONFIG
 //--------------------------------------------------------------------+
