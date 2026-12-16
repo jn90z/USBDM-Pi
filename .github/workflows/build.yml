@@ -1,0 +1,156 @@
+name: Pico firmware build
+
+# Compile on development pushes only. Do not publish release binaries until
+# qualification is complete. Manual runs also support diagnostic builds.
+on:
+  push:
+    branches: [feature/modernization]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out programmer source
+        uses: actions/checkout@v4
+      # Exercise the production transport with mocked USB endpoints before cross-compiling.
+      - name: Run host USB transport regressions
+        run: python3 tests/test_usb_transport.py
+      - name: Run QG8 security classification regressions
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined tests/test_security_qg8.c -o /tmp/test_security_qg8
+          /tmp/test_security_qg8
+      - name: Run preservation flash-read gate regressions
+        run: python3 tests/test_preservation_gate.py
+      - name: Run dispatcher preservation regressions
+        run: python3 tests/test_dispatcher.py
+      - name: Run WinUSB descriptor regressions
+        run: python3 tests/test_winusb_descriptor.py
+      - name: Install ARM compiler and build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib
+      - name: Check out baseline SDK
+        # Start with the documented legacy compatibility candidate rather
+        # than mixing protocol changes with an SDK major-version upgrade.
+        run: git clone --depth 1 --branch 1.5.1 --recursive --shallow-submodules https://github.com/raspberrypi/pico-sdk.git "$RUNNER_TEMP/pico-sdk"
+      - name: Record build environment
+        run: |
+          arm-none-eabi-gcc --version
+          cmake --version
+          git -C "$RUNNER_TEMP/pico-sdk" rev-parse HEAD
+          git -C "$RUNNER_TEMP/pico-sdk" submodule status --recursive
+      - name: Configure RP2040 build
+        run: cmake -S . -B build -G Ninja -DPICO_BOARD=pico -DPICO_SDK_PATH="$RUNNER_TEMP/pico-sdk"
+      - name: Compile firmware
+        run: cmake --build build --parallel 2
+      - name: Check generated firmware
+        run: |
+          test -s build/usbdm-pi.uf2
+          test -s build/usbdm-pi.elf
+          (cd build && sha256sum usbdm-pi.uf2 > SHA256SUMS.txt)
+          cat build/SHA256SUMS.txt
+      # Diagnostic artifacts are tied to the exact tested commit. They are
+      # not production releases and must be tested without a target first.
+      - name: Upload experimental firmware
+        uses: actions/upload-artifact@v4
+        with:
+          name: usbdm-pi-experimental-${{ github.sha }}
+          path: |
+            build/usbdm-pi.uf2
+            build/usbdm-pi.elf
+            build/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
+  windows-selftest:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate GUI syntax and self-test
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tokens = $null
+          $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $PWD 'gui/USBDM-Pi.ps1'), [ref]$tokens, [ref]$errors)
+          if ($errors.Count) { throw (($errors | ForEach-Object { '{0}:{1}: {2}' -f $_.Extent.StartLineNumber,$_.Extent.StartColumnNumber,$_.Message }) -join [Environment]::NewLine) }
+          & .\gui\USBDM-Pi.ps1 -SelfTest
+  package:
+    needs: [build, windows-selftest]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Retrieve firmware from this exact workflow run
+        uses: actions/download-artifact@v4
+        with:
+          name: usbdm-pi-experimental-${{ github.sha }}
+          path: firmware
+      - name: Assemble explicit allowlisted package
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd firmware && sha256sum -c SHA256SUMS.txt)
+          mkdir -p package/firmware package/gui package/docs package/tools
+          cp firmware/usbdm-pi.uf2 package/firmware/
+          cp gui/USBDM-Pi.ps1 gui/README.md package/gui/
+          cp tools/Get-VendorRuntime.ps1 tools/vendor-runtime-manifest.json tools/Inspect-Runtime.ps1 tools/Test-NativeRuntime.ps1 package/tools/
+          cp README.md BUILD.md LICENSE.md THIRD_PARTY_NOTICES.md package/
+          cp docs/USB-QUALIFICATION.md docs/HARDWARE-QUALIFICATION.md docs/SECURITY-DETECTION.md docs/WINDOWS-DEPENDENCIES.md package/docs/
+          printf 'Commit: %s\nBuild: %s\nEXPERIMENTAL: USB-only testing; no original target connection.\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" > package/BUILD-INFO.txt
+          (cd package && find . -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
+      - name: Upload unified experimental package
+        uses: actions/upload-artifact@v4
+        with:
+          name: USBDM-Pi-combined-${{ github.sha }}
+          path: package/
+          if-no-files-found: error
+          retention-days: 7
+
+  standalone-validation:
+    # Assemble and exercise the full package on a private runner. Do not
+    # publish vendor binaries until corresponding source and notices are cleared.
+    needs: [package]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: USBDM-Pi-combined-${{ github.sha }}
+          path: standalone
+      - name: Assemble portable DLL runtime in the delivered package
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & .\standalone\tools\Get-VendorRuntime.ps1
+      - name: Validate bundled native libraries on both architectures
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -File .\standalone\tools\Test-NativeRuntime.ps1 -Library (Join-Path $PWD 'standalone/lib/x64/usbdm.4.dll')
+          if ($LASTEXITCODE -ne 0) { throw 'Bundled x64 validation failed' }
+          & "$env:SystemRoot\SysWOW64\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -File .\standalone\tools\Test-NativeRuntime.ps1 -Library (Join-Path $PWD 'standalone/lib/x86/usbdm.4.dll')
+          if ($LASTEXITCODE -ne 0) { throw 'Bundled x86 validation failed' }
+      - name: Generate standalone ZIP and verify contents locally
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = (Resolve-Path .\standalone).ProviderPath
+          $sum = Join-Path $root 'SHA256SUMS.txt'
+          Get-ChildItem $root -Recurse -File | Where-Object FullName -ne $sum | Sort-Object FullName | ForEach-Object {
+            '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), ('./'+$_.FullName.Substring($root.Length+1).Replace('\','/'))
+          } | Set-Content -LiteralPath $sum -Encoding ASCII
+          $zip = Join-Path $env:RUNNER_TEMP 'USBDM-Pi-standalone.zip'
+          Compress-Archive -Path (Join-Path $root '*') -DestinationPath $zip
+          $check = Join-Path $env:RUNNER_TEMP 'standalone-check'
+          Expand-Archive -LiteralPath $zip -DestinationPath $check
+          foreach ($line in Get-Content -LiteralPath (Join-Path $check 'SHA256SUMS.txt')) {
+            $parts = $line -split '  ',2
+            if ((Get-FileHash -LiteralPath (Join-Path $check $parts[1]) -Algorithm SHA256).Hash -ne $parts[0]) { throw "ZIP checksum mismatch: $($parts[1])" }
+          }
+          Write-Host "Standalone ZIP validated: $((Get-Item $zip).Length) bytes. Vendor redistribution gate remains closed."

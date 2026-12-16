@@ -1,3 +1,13 @@
+/**
+ * @file bdm.c
+ * @brief HCS08 background debug command encoding and PIO transport state.
+ *
+ * Command helpers populate a shared transmit/receive descriptor before
+ * dispatching through bdm_command_exec(). Synchronization measures the target
+ * clock and replaces the PIO program, requiring data transport reinitialization.
+ * This module is single-threaded and not reentrant. Target access is not yet
+ * qualified; TX and RX FIFO waits are bounded; electrical timing still requires qualification.
+ */
 #include "bdm.h"
 
 #include "hardware/pio.h"
@@ -21,9 +31,32 @@ static uint16_t ticks = 0;
 static uint pio_offset = 0;
 // Selected PIO
 static PIO pio = pio0;
-// Claimed PIO state machine
-// Get first free state machine in PIO 0
+// State machine owned by this transport for its entire lifetime.
+// Both synchronization and data transfer must use the same claimed index.
+// Do not redeclare a local sm when claiming it: that leaves this index at zero.
 static uint sm;
+
+/* Sticky per-request failure: zero is also a valid data byte. */
+static bool transport_failed;
+
+void bdm_clear_error(void) { transport_failed = false; }
+bool bdm_has_error(void) { return transport_failed; }
+
+static void bdm_abort(void)
+{
+    transport_failed = true;
+    is_freq_known = false;
+    is_bdm_data_init = false;
+    ticks = 0;
+    if (is_sm_init) {
+        pio_sm_set_enabled(pio, sm, false);
+        pio_sm_clear_fifos(pio, sm);
+    }
+    /* Release BKGD rather than leave a stalled PIO output active. */
+    gpio_init(DATA_PIN);
+    gpio_set_dir(DATA_PIN, GPIO_IN);
+    gpio_disable_pulls(DATA_PIN);
+}
 
 // Data buffer
 //! @note : Format
@@ -63,10 +96,12 @@ uint _make_data()
 //!
 uint bdm_command_exec(void)
 {
+    if (transport_failed)
+        return 0;
     if(!is_sm_init)
     {
         // Get first free state machine in PIO 0
-        uint sm = pio_claim_unused_sm(pio, true);
+        sm = pio_claim_unused_sm(pio, true);
 
         is_sm_init = true;
     }
@@ -75,6 +110,8 @@ uint bdm_command_exec(void)
     if (!is_freq_known)
     {
         bdm_cmd_sync();
+        if (transport_failed)
+            return 0;
     }
 
     // Check if the program is in the pio memory
@@ -91,10 +128,16 @@ uint bdm_command_exec(void)
     uint8_t tx_bit_count = data_buffer[TX_BYTE_COUNT]*BYTE;
     uint8_t rx_bit_count = data_buffer[RX_BYTE_COUNT]*BYTE;
 
-    do_bdm_command(pio, sm, data, tx_bit_count, rx_bit_count, pio_offset);
+    if (!do_bdm_command(pio, sm, data, tx_bit_count, rx_bit_count, pio_offset)) {
+        bdm_abort();
+        return 0;
+    }
 
     // Wait the end of the operation
-    wait_end_operation(pio, sm);
+    if (!wait_end_operation(pio, sm)) {
+        bdm_abort();
+        return 0;
+    }
 
     uint received_data = 0;
     // Read data from rx fifo
@@ -114,13 +157,21 @@ void bdm_cmd_sync(void)
     if(!is_sm_init)
     {
         // Get first free state machine in PIO 0
-        uint sm = pio_claim_unused_sm(pio, true);
+        sm = pio_claim_unused_sm(pio, true);
 
         is_sm_init = true;
     }
 
     // Overwrite pio instruction memory with "bdm-sync.pio" program, execute it and return ticks
-    ticks = (uint16_t)sync(pio, sm, SYNC_FREQ);
+    uint measured = sync(pio, sm, SYNC_FREQ);
+    /* Reject invalid measurements before calculating the clock divider. */
+    /* The host reports SYNC length in 60 MHz ticks using 16 bits.
+     * Reject values that cannot be represented instead of wrapping. */
+    if (measured < 2 || measured > UINT16_MAX / 60u) {
+        bdm_abort();
+        return;
+    }
+    ticks = (uint16_t)measured;
 
     // 1 "tick" corresponds to 2 pio instruction cycles, since state machine increment "tick" every 2 instruction cycles
     // T_measured = ticks * T_tick, where T_tick = 2 * T_pio = 2 * (1/F_pio) = 2 * (1/2MHZ) = 1us.
@@ -140,8 +191,7 @@ void bdm_cmd_sync(void)
 // Return 16-bit Sync value in 60MHz ticks
 uint16_t bdm_cmd_get_sync_length(void)
 {
-    uint16_t sync_length = (uint16_t)60*ticks;
-    return sync_length;
+    return (uint16_t)(60u * (uint32_t)ticks);
 }
 
 //! Read status register

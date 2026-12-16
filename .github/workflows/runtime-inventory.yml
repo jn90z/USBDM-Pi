@@ -1,0 +1,80 @@
+name: Vendor runtime inventory
+on:
+  push:
+    branches: [feature/modernization]
+    paths:
+      - '.github/workflows/runtime-inventory.yml'
+      - 'tools/Test-NativeRuntime.ps1'
+      - 'tools/Get-VendorRuntime.ps1'
+      - 'tools/vendor-runtime-manifest.json'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - name: Install offline extraction tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y msitools binutils
+      - name: Download official pinned vendor installer
+        run: |
+          curl --fail --location --retry 2 --max-time 240 --proto '=https' --output "$RUNNER_TEMP/usbdm.msi" 'https://downloads.sourceforge.net/project/usbdm/Version%204.12.1/Software/USBDM_4_12_1_340_Win.msi'
+          echo "08d75fddd2952582cc7a387d285682107900b4b126e31d866eaa00735b5ea810  $RUNNER_TEMP/usbdm.msi" | sha256sum -c -
+          msiinfo tables "$RUNNER_TEMP/usbdm.msi"
+      - name: Extract without executing installer
+        run: |
+          mkdir -p "$RUNNER_TEMP/vendor"
+          msiextract -C "$RUNNER_TEMP/vendor" "$RUNNER_TEMP/usbdm.msi" > "$RUNNER_TEMP/extraction-list.txt"
+      - name: Inventory DLL imports and license candidates
+        run: |
+          set -euo pipefail
+          mkdir -p report
+          cd "$RUNNER_TEMP/vendor"
+          find . -type f -iname '*.dll' | sort > "$GITHUB_WORKSPACE/report/dll-list.txt"
+          find . -type f \( -iname '*license*' -o -iname '*copying*' -o -iname '*notice*' \) | sort > "$GITHUB_WORKSPACE/report/license-list.txt"
+          sha256sum "$RUNNER_TEMP/usbdm.msi" | cut -d ' ' -f1 > "$GITHUB_WORKSPACE/report/installer-sha256.txt"
+          while IFS= read -r -d '' file; do
+            printf '\n--- %s ---\n' "$file"
+            sha256sum "$file"
+            objdump -f "$file"
+            objdump -p "$file" | grep -E 'DLL Name:|USBDM_' || true
+          done < <(find . -type f \( -iname '*usbdm*.dll' -o -iname '*libusb*.dll' -o -iname 'libstdc++-6.dll' -o -iname 'libgcc_s*.dll' -o -iname 'libwinpthread*.dll' \) -print0) > "$GITHUB_WORKSPACE/report/native-imports.txt"
+          cat "$GITHUB_WORKSPACE/report/native-imports.txt"
+          cat "$GITHUB_WORKSPACE/report/license-list.txt"
+      - name: Upload metadata only, no vendor binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: vendor-runtime-inventory
+          path: report/
+          if-no-files-found: error
+          retention-days: 7
+
+  windows-smoke:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download and verify exact vendor MSI
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $msi = Join-Path $env:RUNNER_TEMP 'usbdm.msi'
+          curl.exe --fail --location --retry 2 --max-time 240 --proto '=https' --output $msi 'https://downloads.sourceforge.net/project/usbdm/Version%204.12.1/Software/USBDM_4_12_1_340_Win.msi'
+          if ($LASTEXITCODE -ne 0) { throw 'Vendor download failed' }
+          if ((Get-FileHash $msi -Algorithm SHA256).Hash -ne '08d75fddd2952582cc7a387d285682107900b4b126e31d866eaa00735b5ea810') { throw 'Installer hash mismatch' }
+      - name: Acquire verified minimal runtime using distributed helper
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & .\tools\Get-VendorRuntime.ps1 -Installer (Join-Path $env:RUNNER_TEMP 'usbdm.msi')
+      - name: Smoke test both acquired architectures
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -File .\tools\Test-NativeRuntime.ps1 -Library (Join-Path $PWD 'lib/x64/usbdm.4.dll')
+          if ($LASTEXITCODE -ne 0) { throw 'x64 acquired runtime test failed' }
+          & "$env:SystemRoot\SysWOW64\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -File .\tools\Test-NativeRuntime.ps1 -Library (Join-Path $PWD 'lib/x86/usbdm.4.dll')
+          if ($LASTEXITCODE -ne 0) { throw 'x86 acquired runtime test failed' }

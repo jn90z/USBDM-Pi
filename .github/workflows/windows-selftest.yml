@@ -1,0 +1,24 @@
+name: Windows PowerShell self-test
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  selftest:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parse PowerShell script
+        shell: powershell
+        run: |
+          $tokens = $null
+          $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $PWD 'gui/USBDM-Pi.ps1'), [ref]$tokens, [ref]$errors)
+          if ($errors.Count) { $errors | Out-String | Write-Error; exit 1 }
+      - name: Run synthetic image and security tests
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & .\gui/USBDM-Pi.ps1 -SelfTest

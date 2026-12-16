@@ -55,13 +55,15 @@ void fill_tx_fifo(PIO pio, uint sm, uint *data, uint length, uint bit, bool shif
     // Put data in TX FIFO. 
     for(int i = 0; i< length; i++)
     {
-        put_tx_fifo(pio, sm, data[i], bit, shift_right);
+        if (!put_tx_fifo(pio, sm, data[i], bit, shift_right)) return;
     }
 }
 
 
-void put_tx_fifo(PIO pio, uint sm, uint data, uint bit, bool shift_right)
+bool put_tx_fifo(PIO pio, uint sm, uint data, uint bit, bool shift_right)
 {
+    /* Reject invalid widths before shifting and bound the TX wait. */
+    if (bit == 0 || bit > 32) return false;
     // If shift_right is disabled, align data to the left.
     if(!shift_right)
     {
@@ -69,15 +71,27 @@ void put_tx_fifo(PIO pio, uint sm, uint data, uint bit, bool shift_right)
         data = data << shift;
     }
 
-    pio_sm_put_blocking(pio, sm, data);
+    absolute_time_t deadline = make_timeout_time_ms(100);
+    while (pio_sm_is_tx_fifo_full(pio, sm)) {
+        if (time_reached(deadline)) return false;
+        tight_loop_contents();
+    }
+    pio_sm_put(pio, sm, data);
+    return true;
 }
 
 
-void wait_end_operation(PIO pio, uint sm)
+bool wait_end_operation(PIO pio, uint sm)
 {
-    // Wait for an operation to complete. 
-    // When any operation ends, some data are transferred to rx fifo
-    while(pio_sm_is_rx_fifo_empty(pio, sm));
+    /* Bound missing-target waits independently of BDM bit timing.
+     * The caller must stop the state machine and release BKGD on failure. */
+    absolute_time_t deadline = make_timeout_time_ms(100);
+    while (pio_sm_is_rx_fifo_empty(pio, sm)) {
+        if (time_reached(deadline))
+            return false;
+        tight_loop_contents();
+    }
+    return true;
 }
 
 uint pio_program_init(PIO pio, uint sm, const struct pio_program *pio_prog)
@@ -125,7 +139,7 @@ void bdm_connect(void)
     // Sleep for 5 seconds, while MCU enters Active Background mode
     sleep_ms(5000);
 
-    gpio_put(DATA_PIN, true);
+    // Release the line without actively driving it high.
     gpio_set_dir(DATA_PIN, false);
 
     // Set GPIO to be pulled up
@@ -154,8 +168,9 @@ uint bdm_init(PIO pio, uint sm, float pio_freq)
 
 
 // Data command
-void do_bdm_command(PIO pio, uint sm, uint data, uint tx_bit, uint rx_bit, uint offset)
+bool do_bdm_command(PIO pio, uint sm, uint data, uint tx_bit, uint rx_bit, uint offset)
 {
+    if (tx_bit == 0 || tx_bit > 32 || rx_bit > 16) return false;
     // Set number of bit to shift out by changing pull threshold
     pio_set_pull_threshold(pio, sm, tx_bit);
 
@@ -164,7 +179,7 @@ void do_bdm_command(PIO pio, uint sm, uint data, uint tx_bit, uint rx_bit, uint 
     pio_add_instr(pio, instr, offset + 1);
 
     // Put data in tx fifo:
-    put_tx_fifo(pio, sm, data, tx_bit, SHIFT_RIGHT);
+    return put_tx_fifo(pio, sm, data, tx_bit, SHIFT_RIGHT);
 }
 
 
@@ -184,7 +199,17 @@ uint sync(PIO pio, uint sm, float pio_freq)
     pio_sm_set_enabled(pio, sm, true);
 
     // Wait for the sm to push data in rx fifo
-    uint ticks = pio_sm_get_blocking(pio, sm);
+    /* Zero denotes failed or invalid synchronization. */
+    uint ticks = 0;
+    if (wait_end_operation(pio, sm))
+        ticks = pio_sm_get(pio, sm);
 
+    /* Stop on both success and failure; leave the wire released before
+     * loading the data program or returning an invalid measurement. */
+    pio_sm_set_enabled(pio, sm, false);
+    pio_sm_clear_fifos(pio, sm);
+    gpio_init(DATA_PIN);
+    gpio_set_dir(DATA_PIN, GPIO_IN);
+    gpio_disable_pulls(DATA_PIN);
     return ticks;
 }

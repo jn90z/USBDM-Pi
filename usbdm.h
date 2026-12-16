@@ -1,3 +1,4 @@
+#include <stdbool.h>
 //==========================================================================================
 // List of commands
 
@@ -202,3 +203,7 @@ typedef enum  {
 USBDM_ErrorCode receive_USB_command(void);
 void send_USB_response(uint8_t *buffer, uint8_t byte_count);
 USBDM_ErrorCode send_USB_error_response(USBDM_ErrorCode code, uint8_t size);
+/** Discard incomplete requests and queued replies on disconnect. */
+void usbdm_reset_session(void);
+/** Progress queued USB response; true while bytes remain outstanding. */
+bool usbdm_service_tx(void);

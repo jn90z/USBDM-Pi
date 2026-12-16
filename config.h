@@ -1,3 +1,12 @@
+/** @file config.h
+ * Compile-time programmer configuration. Preservation mode is enabled by
+ * default and cannot be disabled by a USB command. A separate explicit
+ * build is required for write-capable bench testing.
+ */
+#ifndef USBDM_READ_ONLY
+#define USBDM_READ_ONLY 1
+#endif
+
 //--------------------------------------------------------------------+
 // BDM CONFIG
 //--------------------------------------------------------------------+

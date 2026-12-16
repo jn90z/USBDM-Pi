@@ -1,9 +1,17 @@
+/** @file cmd_proc.c
+ * @brief Decode USBDM host commands and dispatch HCS08 target operations.
+ * Request length and variable payload bounds are checked before dispatch.
+ * Detected transport failures are returned as status-only replies.
+ */
+#include <stddef.h>
+#include <string.h>
 #include "cmd_proc.h"
 
 #include "config.h"
 #include "BDM_options.h"
 
 #include "bdm.h"
+#include "security_qg8.h"
 
 //! Options for the BDM
 //!
@@ -104,6 +112,109 @@ uint8_t command_exec(uint8_t* command_buffer)
   // Default response size (maybe will be changed inside a function)
   response_size = 1;
 
+  /* Validate all input fields before a handler can consume them. The
+   * packet assembler guarantees storage capacity, not command semantics.
+   * In particular, a short write must never reuse bytes from an old frame. */
+  size_t minimum = 2;
+  switch (command)
+  {
+    case CMD_USBDM_SET_TARGET:
+    case CMD_USBDM_TARGET_RESET:
+      minimum = 3; break;
+    case CMD_USBDM_SET_VDD:
+    case CMD_USBDM_CONTROL_PINS:
+    case CMD_USBDM_SET_SPEED:
+    case CMD_USBDM_READ_REG:
+    case CMD_USBDM_READ_DREG:
+      minimum = 4; break;
+    case CMD_USBDM_SET_OPTIONS:
+      minimum = 2 + sizeof(bdm_option); break;
+    case CMD_USBDM_WRITE_CONTROL_REG:
+      minimum = 6; break;
+    case CMD_USBDM_WRITE_REG:
+    case CMD_USBDM_WRITE_DREG:
+    case CMD_USBDM_READ_MEM:
+    case CMD_USBDM_WRITE_MEM:
+      minimum = 8; break;
+    default:
+      break;
+  }
+  if (command_size < minimum || command_size > MAX_COMMAND_SIZE ||
+      (command == CMD_USBDM_WRITE_MEM &&
+       (size_t)command_buffer[3] > (size_t)command_size - 8))
+  {
+    command_status = BDM_RC_ILLEGAL_PARAMS;
+    command_buffer[0] = command_status;
+    return 1;
+  }
+
+  /* The HCS08 address bus is 16 bits. Reject requests that would
+   * truncate a wider address or wrap across 0xFFFF, before any target
+   * operation is attempted. Only ordinary byte access is implemented. */
+  if (command == CMD_USBDM_READ_MEM || command == CMD_USBDM_WRITE_MEM)
+  {
+    uint32_t address = ((uint32_t)command_buffer[6] << 8) | command_buffer[7];
+    uint32_t count = command_buffer[3];
+    if (command_buffer[4] || command_buffer[5] ||
+        count == 0 || address + count > 0x10000u)
+    {
+      command_status = BDM_RC_ILLEGAL_PARAMS;
+      command_buffer[0] = command_status;
+      return 1;
+    }
+    if (command_buffer[2] != MS_Byte)
+    {
+      command_status = BDM_RC_FEATURE_NOT_SUPPORTED;
+      command_buffer[0] = command_status;
+      return 1;
+    }
+  }
+
+  /* Fail closed in preservation builds. No host command may enable
+   * writes at runtime. This allowlist deliberately excludes reset, halt,
+   * go, register writes, memory writes, pin control and unknown commands.
+   * Reads of memory-mapped peripheral registers may still have side effects;
+   * the preservation memory handler also enforces an address allowlist.
+   * Electrical qualification and target security checks remain mandatory. */
+#if USBDM_READ_ONLY
+  switch (command)
+  {
+    case CMD_USBDM_GET_COMMAND_STATUS:
+    case CMD_USBDM_GET_BDM_STATUS:
+    case CMD_USBDM_GET_CAPABILITIES:
+    case CMD_USBDM_GET_SPEED:
+    case CMD_USBDM_CONNECT:
+    case CMD_USBDM_READ_STATUS_REG:
+    case CMD_USBDM_READ_REG:
+    case CMD_USBDM_READ_DREG:
+    case CMD_USBDM_READ_MEM:
+      break;
+    case CMD_USBDM_SET_VDD:
+      /* This Pico has no target supply switch. Accept only explicit OFF
+       * as a harmless initialization request. Never acknowledge ON or
+       * ENABLE as successful, and never change target power here. */
+      if (command_buffer[2] == 0 &&
+          command_buffer[3] == BDM_TARGET_VDD_OFF)
+      {
+        command_status = BDM_RC_OK;
+        command_buffer[0] = command_status;
+        return 1;
+      }
+      /* fall through */
+    case CMD_USBDM_SET_TARGET:
+      /* Selecting HCS08 is a configuration operation only. The VDD
+       * case above must not accidentally select a target. */
+      if (command == CMD_USBDM_SET_TARGET &&
+          command_buffer[2] == T_HCS08) break;
+      /* fall through */
+    default:
+      command_status = BDM_RC_FEATURE_NOT_SUPPORTED;
+      command_buffer[0] = command_status;
+      return 1;
+  }
+#endif
+
+  bdm_clear_error();
   switch((uint8_t)command)
   {
     case CMD_USBDM_GET_COMMAND_STATUS:  //0
@@ -223,7 +334,12 @@ uint8_t command_exec(uint8_t* command_buffer)
     }
   }
   
-  // Save command status in buffer
+  // Never return placeholder data as a successful target read.
+  if (bdm_has_error())
+    command_status = BDM_RC_BKGD_TIMEOUT;
+  // Error replies contain status only, never partially populated data.
+  if (command_status != BDM_RC_OK)
+    response_size = 1;
   command_buffer[0] = command_status;
 
   return response_size;
@@ -633,8 +749,9 @@ uint8_t _cmd_usbdm_read_bkpt(uint8_t* command_buffer)
   command_buffer[1] = 0;
   command_buffer[2] = 0;
 
-  // Save 16 bit reg in command_buffer
-  bdm_cmd_read_bkpt(command_buffer+2);
+  // Return status plus four register bytes, matching the other register reads.
+  bdm_cmd_read_bkpt(command_buffer);
+  response_size = 5;
 
   return BDM_RC_OK;
 }
@@ -672,6 +789,7 @@ uint8_t _cmd_usbdm_write_mem(uint8_t* command_buffer)
     while (count > 0)
     {
       bdm_cmd_write_byte((uint8_t)(addr>>8), (uint8_t)(addr&0xFF), *data_ptr);
+      if (bdm_has_error()) return BDM_RC_BKGD_TIMEOUT;
 
       count--;        // decrement count of bytes
       data_ptr++;     // increment buffer pointer
@@ -681,6 +799,59 @@ uint8_t _cmd_usbdm_write_mem(uint8_t* command_buffer)
 
   return BDM_RC_OK;
 }
+
+#if USBDM_READ_ONLY
+/**
+ * Acquire one independent set of identification and live flash status
+ * registers. Every read uses an explicit address; no cached values or
+ * auto-increment state are trusted. Stop immediately on a transport error.
+ */
+static qg8_security_sample_t qg8_read_security_sample(void)
+{
+  qg8_security_sample_t sample = {0};
+  bdm_cmd_read_byte(0x18, 0x06, &sample.sdidh);
+  if (bdm_has_error()) return sample;
+  bdm_cmd_read_byte(0x18, 0x07, &sample.sdidl);
+  if (bdm_has_error()) return sample;
+  bdm_cmd_read_byte(0x18, 0x21, &sample.fopt);
+  if (bdm_has_error()) return sample;
+  bdm_cmd_read_byte(0x18, 0x24, &sample.fprot);
+  sample.transport_ok = !bdm_has_error();
+  return sample;
+}
+
+/**
+ * Restrict preservation-mode memory access to known diagnostic registers
+ * or the QG8 flash address window. Do not grant a persistent authorization:
+ * independently verify identity and live security before every flash block.
+ * QG4 and QG8 share a family ID, so physical part identification is still
+ * required before interpreting the flash size.
+ */
+static uint8_t qg8_preservation_read_check(uint16_t address, uint8_t count)
+{
+  uint32_t end = (uint32_t)address + count;
+  if ((address == 0x1806u && count <= 2u) ||
+      (address == 0x1807u && count == 1u) ||
+      (address == 0x1821u && count == 1u) ||
+      (address == 0x1824u && count == 1u))
+    return BDM_RC_OK;
+
+  if (address < 0xE000u || end > 0x10000u)
+    return BDM_RC_FEATURE_NOT_SUPPORTED;
+
+  qg8_security_sample_t first = qg8_read_security_sample();
+  if (!first.transport_ok) return BDM_RC_BKGD_TIMEOUT;
+  qg8_security_sample_t second = qg8_read_security_sample();
+  if (!second.transport_ok) return BDM_RC_BKGD_TIMEOUT;
+
+  switch (qg8_classify_security(first, second))
+  {
+    case QG8_SECURITY_UNSECURED: return BDM_RC_OK;
+    case QG8_SECURITY_SECURED: return BDM_RC_SECURED;
+    default: return BDM_RC_NO_CONNECTION;
+  }
+}
+#endif
 
 //! HCS08/RS08 -  Read block of data from memory
 //!
@@ -711,6 +882,12 @@ uint8_t _cmd_usbdm_read_mem(uint8_t* command_buffer)
     return BDM_RC_ILLEGAL_PARAMS; // requested block + status is too long to fit into the buffer
   }
 
+#if USBDM_READ_ONLY
+  uint8_t security_status = qg8_preservation_read_check(addr, count);
+  if (security_status != BDM_RC_OK)
+    return security_status;
+#endif
+
   response_size = count + 1;
 
   if (mode & MS_FAST)
@@ -723,6 +900,7 @@ uint8_t _cmd_usbdm_read_mem(uint8_t* command_buffer)
     while (count > 0)
     {
       bdm_cmd_read_byte((uint8_t)(addr>>8), (uint8_t)(addr&0xFF), data_ptr);
+      if (bdm_has_error()) return BDM_RC_BKGD_TIMEOUT;
 
       count--;        // decrement count of bytes
       data_ptr++;     // increment buffer pointer

@@ -39,6 +39,7 @@ rx_loop:
     jmp end
 
 no_rx:
+    set pindirs, 0                      ; Release BKGD before reporting completion
     in null, 32                         ; Shift in dummy bits to signal the end of the operation
     push
 end:
@@ -76,8 +77,9 @@ void bdm_data_program_init(PIO pio, uint sm, uint offset, uint data_pin, float d
     // Set shift push count threshold
     sm_config_set_in_shift(&c, shift_right, autopush, push_threshold);
 
-    // Load configuration and jump to start of the program
+    // Load configuration and jump to start of the program. Start released.
     pio_sm_init(pio, sm, offset, &c);
+    pio_sm_set_consecutive_pindirs(pio, sm, data_pin, 1, false);
 }
 
 %}

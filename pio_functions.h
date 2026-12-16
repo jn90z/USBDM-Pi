@@ -25,14 +25,15 @@ float get_pio_clk_div(float desired_freq);
 // Init I/O
 void start_usb_connection(void);
 
-// Put one word in tx fifo
-void put_tx_fifo(PIO pio, uint sm, uint data, uint bit, bool shift_right);
+/** Queue one word within 100 ms; false means invalid width or timeout. */
+bool put_tx_fifo(PIO pio, uint sm, uint data, uint bit, bool shift_right);
 
 // Put data in TX FIFO
 void fill_tx_fifo(PIO pio, uint sm, uint *data, uint length, uint bit, bool shift_right);
 
 // Wait until some data are received on rx fifo
-void wait_end_operation(PIO pio, uint sm);
+/** Wait at most 100 ms for RX data; false indicates timeout. */
+bool wait_end_operation(PIO pio, uint sm);
 
 // Stop running sm, clear instruction memory, clear fifos and add new program. Return offset
 uint pio_program_init(PIO pio, uint sm, const struct pio_program *pio_prog);
@@ -49,8 +50,8 @@ void bdm_connect(void);
 // Init bdm by setting up bdm-data.pio program in pio instruction memory
 uint bdm_init(PIO pio, uint sm, float pio_freq);
 
-// Transmit a bdm command and eventual data
-void do_bdm_command(PIO pio, uint sm, uint data, uint tx_bit, uint rx_bit, uint offset);
+/** Queue a BDM command; caller must abort transport on false. */
+bool do_bdm_command(PIO pio, uint sm, uint data, uint tx_bit, uint rx_bit, uint offset);
 
 // Do the SYNC command
 uint sync(PIO pio, uint sm, float pio_freq);

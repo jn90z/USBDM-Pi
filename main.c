@@ -1,3 +1,8 @@
+/** @file main.c
+ * Cooperative USB command processing and programmer status indication.
+ * Target operations currently run synchronously; keep hardware waits bounded
+ * so the main loop can resume servicing USB after a missing target response.
+ */
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -65,6 +70,7 @@ void tud_mount_cb(void)
 // Invoked when device is unmounted
 void tud_umount_cb(void)
 {
+  usbdm_reset_session();
   blink_interval_ms = BLINK_NOT_MOUNTED;
 }
 
@@ -73,7 +79,7 @@ void tud_umount_cb(void)
 //--------------------------------------------------------------------+
 void device_init(void)
 {
-  // Set sys clock to 64MHz
+  // Derive system clock from the PLL configuration in config.h (128 MHz).
   set_sys_clock_pll(VCO_FREQ * MHZ, POST_DEV1, POST_DEV2);
 }
 
@@ -82,21 +88,25 @@ void device_init(void)
 //--------------------------------------------------------------------+
 void usbdm_task(void)
 {
-  // Check if board button is pressed
-  uint32_t const btn = board_button_read();
-
-  if (btn)
+  /* Preservation builds must not assert BKGD from an incidental button
+   * press. The legacy five-second manual attach is retained only for
+   * explicit write-capable bench builds and triggers once per press. */
+#if !USBDM_READ_ONLY
+  static bool previous_button = false;
+  bool button = board_button_read() != 0;
+  if (button && !previous_button)
   {
-    // Hold BKGD pin low for 5 seconds
+    bdm_clear_error();
     bdm_connect();
-
-    // SYNC command
     bdm_cmd_sync();
   }
+  previous_button = button;
+#endif
 
   USBDM_ErrorCode command_status;
 
-  if (tud_vendor_available())
+  // Advance queued replies even when the host sends no further request.
+  if (!usbdm_service_tx() && tud_vendor_available())
   {
     // Receive command from EP1 OUT
     command_status = receive_USB_command();
@@ -105,8 +115,9 @@ void usbdm_task(void)
     {
       blink_interval_ms = BLINK_COMMAND_OK;
     }
-    else
+    else if (command_status != BDM_RC_BUSY)
     {
+      // A fragmented request is not an error; preserve the previous indication.
       blink_interval_ms = BLINK_ALWAYS_OFF;
     }
   }
@@ -121,6 +132,14 @@ void led_blinking_task(void)
 {
   static uint32_t start_ms = 0;
   static bool led_state = false;
+
+  // Handle steady states explicitly; sentinel values are not time intervals.
+  if (blink_interval_ms == BLINK_ALWAYS_OFF || blink_interval_ms == BLINK_ALWAYS_ON)
+  {
+    board_led_write(blink_interval_ms == BLINK_ALWAYS_ON);
+    start_ms = board_millis();
+    return;
+  }
 
   // Blink every interval ms
   if ( board_millis() - start_ms < blink_interval_ms) return; // not enough time

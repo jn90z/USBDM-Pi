@@ -1,2 +1,18 @@
 build/
 .vscode/
+
+# Local firmware images, logs and generated binaries (never commit customer data).
+*.bin
+*.hex
+*.s19
+*.srec
+*.mot
+*.log
+*.uf2
+*.elf
+*.dll
+*.exe
+*.zip
+__pycache__/
+/gui/local/
+/gui/output/

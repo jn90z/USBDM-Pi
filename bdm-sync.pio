@@ -20,11 +20,15 @@ loop:
     jmp y-- loop                        ; If y is non-zero, decrement y and restart the loop
 
 timeout:
-    push                                ; If y reaches zero -> timeout. TODO: lower the timout(now is ~18min) 
+    mov isr, null                       ; Explicit invalid measurement on counter exhaustion
+    push
+    jmp parked 
 
 end_timer:
     mov isr, !y                         ; Copy y to isr bit-reversed and push data. 
     push
+parked:
+    jmp parked                          ; One-shot SYNC: never generate a second pulse
 
 % c-sdk {
 
@@ -50,8 +54,8 @@ void bdm_sync_program_init(PIO pio, uint sm, uint offset, uint data_pin, float d
     // Allow PIO to control GPIO pin (as output)
     pio_gpio_init(pio, data_pin);
 
-    // Set the initial pin direction as output (in PIO) 
-    pio_sm_set_consecutive_pindirs(pio, sm, data_pin, 1, true);
+    // Start released; the synchronization program asserts direction itself.
+    pio_sm_set_consecutive_pindirs(pio, sm, data_pin, 1, false);
     
     // Set the clock divider for the state machine
     sm_config_set_clkdiv(&c, div);

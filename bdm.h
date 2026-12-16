@@ -49,6 +49,9 @@ enum{
 };
 
 
+/** Reset/check sticky transport failure for a single host request. */
+void bdm_clear_error(void);
+bool bdm_has_error(void);
 uint bdm_command_exec(void);
 
 //=====================================================================================

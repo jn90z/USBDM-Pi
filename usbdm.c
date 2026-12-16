@@ -1,3 +1,10 @@
+/** @file usbdm.c
+ * USB vendor transport: assemble bounded requests, dispatch complete commands,
+ * and return protocol status. Host compatibility and USB packet boundaries remain
+ * to be validated; this change does not qualify target programming.
+ */
+#include <stddef.h>
+#include <string.h>
 #include "tusb_option.h"
 
 #if (TUSB_OPT_DEVICE_ENABLED && CFG_TUD_VENDOR)
@@ -12,15 +19,53 @@
 #include "config.h"
 
 
+/* One request at a time. Size counts the first length byte, but excludes
+ * continuation markers. Use size_t for arithmetic before narrowing to the
+ * protocol's eight-bit length. Never dispatch a partial or oversized frame. */
 static uint8_t command_buffer[MAX_COMMAND_SIZE];
-static uint8_t command_size = 0;
-static uint8_t offset = 0;
-static uint8_t saved_byte = 0;
+static size_t command_size;
+static size_t offset;
 
-// Signal the presence of first pkt
-static bool first_pkt_received = false;
+/* One outstanding response; retain unsent bytes across USB polling cycles. */
+static uint8_t tx_buffer[MAX_COMMAND_SIZE];
+static size_t tx_size;
+static size_t tx_offset;
+static absolute_time_t rx_deadline;
 
+static void reset_receive_state(void)
+{
+  command_size = 0;
+  offset = 0;
+}
 
+/** Discard session state on USB disconnect; never replay an old command. */
+void usbdm_reset_session(void)
+{
+  reset_receive_state();
+  tx_size = tx_offset = 0;
+}
+
+/** Pump the queued response without blocking TinyUSB's cooperative loop.
+ * Return true while a response remains outstanding. */
+bool usbdm_service_tx(void)
+{
+  if (tx_offset < tx_size) {
+    size_t remaining = tx_size - tx_offset;
+    size_t available = tud_vendor_write_available();
+    if (available > remaining) available = remaining;
+    if (available) {
+      tx_offset += tud_vendor_write(tx_buffer + tx_offset, available);
+      /* SDK 1.5.1 uses the legacy TinyUSB flush name. Newer TinyUSB
+       * versions retain it as a compatibility alias. */
+      tud_vendor_flush();
+    }
+  }
+  if (tx_offset == tx_size) {
+    tx_offset = tx_size = 0;
+    return false;
+  }
+  return true;
+}
 
 //--------------------------------------------------------------------+
 // USB UTILS
@@ -41,10 +86,14 @@ static bool first_pkt_received = false;
  */
 void send_USB_response(uint8_t *buffer, uint8_t byte_count)
 {
-  if (tud_vendor_write_available())
-  {
-    tud_vendor_write(buffer, byte_count);
-  }
+  /* The polling loop does not dispatch another request until this response
+   * is queued to TinyUSB. Copy because the command buffer is reusable. */
+  if (tx_size != 0 || byte_count == 0 || byte_count > sizeof(tx_buffer))
+    return;
+  memcpy(tx_buffer, buffer, byte_count);
+  tx_size = byte_count;
+  tx_offset = 0;
+  usbdm_service_tx();
 }
 
 
@@ -85,72 +134,66 @@ void send_USB_response(uint8_t *buffer, uint8_t byte_count)
 
 USBDM_ErrorCode receive_USB_command(void)
 {
-  uint8_t temp_buffer[BDM_IN_EP_MAXSIZE];
-
-  uint8_t byte_count = tud_vendor_read(temp_buffer, BDM_IN_EP_MAXSIZE);
-
-  // Get first byte
-  uint8_t first_byte = temp_buffer[0];
-
-  // 1st pkt or additional data
-  if (first_byte!=0)
-  {
-    if (!first_pkt_received)
-    {
-      // Save entire command size
-      command_size = first_byte;
-
-      // Save last byte of the first pkt
-      saved_byte = command_buffer[byte_count-1];
-
-      first_pkt_received = true;
-    }
-
-    if (command_size > MAX_COMMAND_SIZE) 
-    {
-      command_size = MAX_COMMAND_SIZE;
-    }
-
-    // Save data in command buffer
-    memcpy(command_buffer + offset, temp_buffer, byte_count);
-  }
-  //2nd packet
-  else
-  {
-    // Save data in command buffer
-    memcpy(command_buffer + (offset-1), temp_buffer, byte_count);
-
-    // Overwrite the first byte of the second packet, which contains zero, with the last byte of the first packet previously saved.
-    command_buffer[offset-1] = saved_byte;
-
-    // Do not consider the first 0x00 byte in 2nd pkt in data count
-    byte_count--;
-  }
-
-  offset += byte_count;
-
-  // All data has been received
-  if(offset == command_size)
-  { 
-    // Execute the command
-    // NOTE: after excecuting a command, command_exec return the number of bytes to send back to host;
-    uint8_t return_size = command_exec(command_buffer);
-
-    send_USB_response(command_buffer, return_size);
-
-    // Reset
-    first_pkt_received = false;
-    offset = 0;
-
-    // Return command status
-    return command_buffer[0];
-  }
-  else
-  {
+  if (usbdm_service_tx())
     return BDM_RC_BUSY;
+  /* Expired partial frames are discarded before a new packet is parsed. */
+  if (offset && time_reached(rx_deadline))
+    reset_receive_state();
+  uint8_t packet[BDM_IN_EP_MAXSIZE];
+  size_t count = tud_vendor_read(packet, sizeof(packet));
+  if (count == 0)
+    return BDM_RC_BUSY;
+
+  /* A nonzero prefix starts a request; zero marks a continuation.
+   * Reject unexpected prefixes instead of combining unrelated commands.
+   * The continuation marker is not part of the assembled request. */
+  size_t skip = 0;
+  if (offset == 0)
+  {
+    command_size = packet[0];
+    if (command_size < 2 || command_size > sizeof(command_buffer))
+      goto malformed;
   }
+  else
+  {
+    if (packet[0] != 0 || count < 2)
+      goto malformed;
+    skip = 1;
+  }
+
+  size_t payload = count - skip;
+  if (offset > command_size || payload > command_size - offset)
+    goto malformed;
+
+  memcpy(command_buffer + offset, packet + skip, payload);
+  offset += payload;
+  rx_deadline = make_timeout_time_ms(1000);
+  if (offset != command_size)
+    return BDM_RC_BUSY;
+
+  /* Dispatch only after all declared bytes have arrived. The command
+   * dispatcher must independently validate command-specific arguments. */
+  reset_receive_state();
+  uint8_t response_size = command_exec(command_buffer);
+  if (response_size == 0 || response_size > sizeof(command_buffer))
+    goto malformed;
+  send_USB_response(command_buffer, response_size);
+  return command_buffer[0];
+
+malformed:
+  reset_receive_state();
+  return send_USB_error_response(BDM_RC_ILLEGAL_PARAMS, 1);
 }
 
+
+/* Microsoft OS 1.0 extended compatible ID descriptor, interface zero.
+ * Static storage is required throughout the asynchronous EP0 transfer.
+ * This advertises the inbox WinUSB driver, not target capabilities. */
+static uint8_t ms_compat_id[40] = {
+  40,0,0,0, 0,1, 4,0, 1, 0,0,0,0,0,0,0,
+  0,1, 'W','I','N','U','S','B',0,0,
+  0,0,0,0,0,0,0,0, 0,0,0,0,0,0
+};
 
 // Invoked on Control Requests(Vendor type)
 bool tud_vendor_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_request_t const * request)
@@ -161,12 +204,22 @@ bool tud_vendor_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_requ
   // Handle vendor request only
   TU_VERIFY(request->bmRequestType_bit.type == TUSB_REQ_TYPE_VENDOR);
 
+  /* OS 1.0 compatible ID: vendor/device/IN, wValue=0, wIndex=4.
+   * TinyUSB truncates the transfer to the host's requested length. */
+  if (request->bRequest == 0x30) {
+    if (request->bmRequestType != 0xC0 || request->wValue != 0 ||
+        request->wIndex != 4 || request->wLength == 0)
+      return false;
+    return tud_control_xfer(rhport, request, ms_compat_id, sizeof(ms_compat_id));
+  }
+
   switch ( request->bRequest )
   {
     case CMD_USBDM_GET_VER:
     {
       
-      uint8_t versionConstant[5];
+      /* Control transfer data must remain valid after this callback. */
+      static uint8_t versionConstant[5];
       versionConstant[0] = BDM_RC_OK; 
       versionConstant[1] = VERSION_SW;      // BDM SW/HW version
       versionConstant[2] = VERSION_HW;      // ICP_Version_SW;

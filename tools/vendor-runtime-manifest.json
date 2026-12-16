@@ -1,0 +1,22 @@
+{
+  "version": "4.12.1.340",
+  "installerSha256": "08d75fddd2952582cc7a387d285682107900b4b126e31d866eaa00735b5ea810",
+  "source": "https://downloads.sourceforge.net/project/usbdm/Version%204.12.1/Software/USBDM_4_12_1_340_Win.msi",
+  "qualification": "Static import closure observed in run 49737701203; isolated five-DLL execution and redistribution review pending",
+  "files": {
+    "x64": {
+      "usbdm.4.dll": "1f1e80ac5017da78f61cd8a7e96352f4893f7fe3de493c7a6e740b61ac4f026a",
+      "libusb-1.0.dll": "76055314e4e69641fb889e88b858bcc14b50aff06f197e5f8d5a112ba2e13ed7",
+      "libstdc++-6.dll": "79f4ee7f4aead0024cd17ff932020d8f7107c4ecfcc69a96a618e294920a0108",
+      "libgcc_s_seh-1.dll": "7f1765e66c955da12f34c6634dfa2463d66d24f9ec77063309497b50cb19bcd5",
+      "libwinpthread-1.dll": "48446afdf56e42c05dc26297227e24857d7d2a7c52fda590a5609b5a16a30d67"
+    },
+    "x86": {
+      "usbdm.4.dll": "37c2064f9929a8440bc764c71852e031bcd3da1e640f5f20cd8217dd170cc543",
+      "libusb-1.0.dll": "43a8011bc39cd786857c996daf69f0d94579b5050f3dc140e76a20465e14b949",
+      "libstdc++-6.dll": "dc95cf418c73b9f5b62ca9351e8d8f5d76681697b58cd00602eba71c2be2b167",
+      "libgcc_s_dw2-1.dll": "ecfdafa38625454fce5f878dc3002218db53c18a3426696f9283a543b9ad1329",
+      "libwinpthread-1.dll": "c5e2ea99e55f57d00e05eb2a311b3f67d265fa6155c7273a04e080d6d41d59cd"
+    }
+  }
+}

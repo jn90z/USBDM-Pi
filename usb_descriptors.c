@@ -65,7 +65,7 @@ uint8_t const * tud_descriptor_configuration_cb(uint8_t index)
 //--------------------------------------------------------------------+
 
 char const* string_desc_arr[] = {
-      (const char[]) {0x09, 0x0C},
+      (const char[]) {0x09, 0x04},
       MANUFACTURER,
       PRODUCT_DESCRIPTION,
       SERIAL_NO,
@@ -95,7 +95,9 @@ uint16_t const* tud_descriptor_string_cb(uint8_t index, uint16_t langid)
 
     if (index==0xEE)
     {
-      return (uint16_t *) OS_StringDescriptor;
+      /* Copy to aligned UTF-16 storage for the control transfer. */
+      memcpy(_desc_str, OS_StringDescriptor, sizeof(OS_StringDescriptor));
+      return _desc_str;
     }
 
     if ( !(index < sizeof(string_desc_arr)/sizeof(string_desc_arr[0])) ) return NULL;
