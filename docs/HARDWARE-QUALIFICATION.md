@@ -2,6 +2,8 @@
 
 Status: Gate 1 partially completed (initial physical USB enumeration passed); Gates 2–5 NOT RUN. Successful CI and initial USB detection do not qualify electrical signaling. Use the exact firmware commit and record every result locally.
 
+See the [illustrated bench guide](USBDM-Pi_Bench_Guide.pdf) for the Pico/MCU signal map and printable continuity worksheet. It is not a circuit design or certification.
+
 ## Gate 1 — no target
 
 Complete [USB qualification](USB-QUALIFICATION.md). Verify enumeration and host version/capability requests. Do not issue target commands yet.

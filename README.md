@@ -1,68 +1,59 @@
 # USBDM-Pi
 
-RP2040-based USB background debug interface for Freescale/NXP HCS08 targets. This independently maintained repository consolidates the programmer firmware, Windows GUI, native runtime tooling and qualification tests.
+Experimental RP2040-based USB background debug interface for Freescale/NXP HCS08 devices, with a Windows PowerShell GUI, native runtime tooling, and preservation-mode safeguards. The current read-only workflow is specifically tested in simulation for MC9S08QG8 (8 KiB flash); other MCU variants are not qualified.
 
-## Origins and acknowledgments
+**Start here: [Illustrated bench guide (PDF)](docs/USBDM-Pi_Bench_Guide.pdf)** · [Builds and downloads](https://github.com/jn90z/USBDM-Pi/actions) · [GUI reference](gui/README.md)
 
-Credit to [Lorenzo Bartolini](https://github.com/lorenzobartolini00/USBDM-Pi) for the original RP2040 USBDM implementation. The subsequent modernization adds bounded USB/BDM transport, preservation enforcement, native Windows integration, automated tests and portable packaging. The development snapshot was consolidated in [NXP-MC9S08QG8-firmware-re](https://github.com/jn90z/NXP-MC9S08QG8-firmware-re), then imported back into this upstream fork from commit [`8a6ce3d`](https://github.com/jn90z/NXP-MC9S08QG8-firmware-re/commit/8a6ce3d951d22c605da761727e001459b1440714), with all 45 tracked file hashes and the complete Git tree verified. The original upstream commit is retained as the parent of the import and in `archive/upstream-original`. Original provenance and licensing notices remain intact.
+## Current status
 
-## Status
+- ARM firmware compilation, five host regression suites, Windows GUI self-tests, combined packaging and x86/x64 target-free native DLL initialization have passed CI ([integration build](https://github.com/jn90z/USBDM-Pi/actions/runs/49892179112)).
+- Initial physical USB enumeration on one Windows workstation was reported successful: WINUSB, one probe, native DLL version 4.12.1. See [USB bench results](docs/USB-QUALIFICATION.md).
+- Reconnect/capability checks, electrical signaling, MCU attachment, live security detection, flash readback and replacement programming on physical targets remain unqualified. This is not a production programmer.
 
-Experimental preservation firmware. The previous repository passed five host regression suites, ARM compilation, Windows self-tests and combined packaging. Both architectures passed target-free native API qualification using five vendor DLLs each. [Previous native qualification](https://github.com/jn90z/USBDM-Pi/actions/runs/49738532871). [Historical tested build](https://github.com/jn90z/NXP-MC9S08QG8-firmware-re/actions/runs/49822846474); current fork CI: [Actions](https://github.com/jn90z/USBDM-Pi/actions). An initial physical USB bench test of commit `237ce0c` on 2026-12-16 reported WINUSB device status OK and one native probe using DLL 0x40C01. See the [bench result and remaining USB checks](docs/USB-QUALIFICATION.md#first-physical-usb-bench-result-2026-12-16). Reconnect/capability checks, BDM electrical qualification and target communication remain pending. Do not connect irreplaceable targets. The USB protocol is vendor-specific, not a serial COM port.
+## Quick start — USB only
 
-## Repository layout
+1. Open [Actions](https://github.com/jn90z/USBDM-Pi/actions), choose a successful Pico firmware build for the desired commit, and download the `USBDM-Pi-combined-<commit>` artifact. Artifacts expire after seven days. Extract the entire ZIP; retain the directory structure.
+2. Check `BUILD-INFO.txt` and `SHA256SUMS.txt`. From the extracted root, compare the output of `Get-FileHash .\firmware\usbdm-pi.uf2 -Algorithm SHA256` to the corresponding manifest entry.
+3. Disconnect **all** target wiring. Hold BOOTSEL on an original RP2040 Pico while plugging in a USB data cable. Copy `firmware/usbdm-pi.uf2` to the RPI-RP2 drive; the Pico reboots automatically.
+4. Run the following from the extracted root in Windows PowerShell 5.1:
 
-| File | Responsibility |
-| --- | --- |
-| main.c | Initialization, USB polling and LED status |
-| config.h | GPIO, clock and USB configuration |
-| bdm.c | HCS08 command encoding and transport state |
-| bdm-data.pio | Timing-critical data transfers |
-| bdm-sync.pio | Timing synchronization |
-| pio_functions.c | PIO setup, FIFO operations and timing helpers |
-| cmd_proc.c | Host command dispatch |
-| usbdm.c | USB request reception and response transmission |
-| usb_descriptors.c | USB descriptors |
-| tusb_config.h | TinyUSB configuration |
-| CMakeLists.txt | Firmware build |
-| security_qg8.h | Pure QG8 family identity and security classifier |
-| tests/ | Host-side USB, classifier, preservation gate and dispatcher regression suites |
-| BUILD.md | Build instructions and qualification gates |
-| docs/ | USB, security and hardware qualification procedures |
-| gui/ | Windows PowerShell 5.1 programmer and user guide |
+```powershell
+powershell.exe -NoProfile -File .\tools\Get-VendorRuntime.ps1
+powershell.exe -NoProfile -STA -File .\gui\USBDM-Pi.ps1
+```
 
-## Hardware
+The first command downloads the pinned official USBDM installer, verifies hashes and extracts matching DLLs into local `lib/x64` and `lib/x86` directories. It does not install a USB driver or require a complete USBDM installation. The ZIP does not contain vendor DLLs; approved network access is required to acquire them. See [Windows dependencies](docs/WINDOWS-DEPENDENCIES.md).
 
-Original configuration assigns BKGD to GP15 (physical pin 20 on the original Pico). Target voltage, electrical interface, power sequencing and reset behavior must be qualified independently. Do not directly connect unknown-voltage signals. Initial USB enumeration should be performed without a target connected.
+5. In the GUI select **USB driver status**, then **Detect USB probe**. Approve the expected DLL path and hash when prompted. Expect exactly one probe. The device uses vendor-specific USB, not a COM port; its inherited product string may refer to ARM-SWD even though the firmware implements HCS08 BDM.
+6. Stop at USB-only testing until [hardware qualification](docs/HARDWARE-QUALIFICATION.md) is complete. A USB detection result does not establish target compatibility.
 
-## Build
+## Wiring reference — after electrical qualification
 
-See [BUILD.md](BUILD.md) for the pinned baseline SDK and local build commands. Load a successfully built UF2 through BOOTSEL only after reviewing the build diagnostics.
+The following table is for the original RP2040 Pico and MC9S08QG8 TSSOP-16 package. It is a signal map, **not** a validated direct-wire circuit.
 
-## Combined experimental package
+| Signal | Pico | MCU pin | Standard HCS08 BDM header |
+| --- | --- | --- | --- |
+| BKGD | GP15, physical pin 20, through a qualified interface | 2 | 1 |
+| GND | GND, e.g. physical pin 18 | 4 (VSS) | 2 |
+| RESET | Not connected; no reset output assigned | 1 | 4 |
+| VDD | Measure only; external target supply | 3 | 6 |
 
-The Pico build workflow now includes Windows GUI validation and a packaging job that depends on both successful builds. Download the combined artifact from a successful workflow run after checking the commit and package SHA256SUMS.txt. It includes the UF2, PowerShell script, documentation and build provenance; the combined artifact includes pinned runtime acquisition tools. A separate CI job assembles and validates the DLL-bundled ZIP without publicly publishing vendor DLLs until the distribution gate is resolved. Windows driver binding is separate. Artifacts expire after seven days. This is not a production release.
+Confirm package orientation and actual contact continuity with power removed. Never assume pad ordering. Measure target voltage independently; the MCU supply range is 1.8–3.6 V, and the Pico uses 3.3 V GPIO. Do not connect Pico VBUS, VSYS, 3V3 or RUN to the target. The firmware has no target voltage sensing, power switching or dedicated reset control. A suitable bidirectional interface and timing, contention and sequencing checks are mandatory before any target attachment.
 
-## Preservation mode
+## Preservation workflow
 
-The default firmware restricts host commands and memory addresses. The QG8 flash-read handler performs two independent identity/FOPT/FPROT observations before each flash block. Secured or unknown states reject flash reads. These controls are tested in host simulations, not yet on silicon. The probe has no target supply control; VDD-off is acknowledged as a no-op.
+Follow the [hardware gates](docs/HARDWARE-QUALIFICATION.md) on expendable hardware before accessing any original device. Confirm the exact target variant and authorization. Use **Detect MCU security** and only proceed if a qualified connection reports UNSECURED. SECURED or UNKNOWN means stop; never erase or unsecure an original. Use **Native read (test)** for a complete 8192-byte QG8 candidate image (0xE000–0xFFFF), then repeat independently and compare bytes and SHA-256. The GUI checks live identity and security before and after reading; the preservation firmware independently checks before each flash block. These controls are not yet qualified on silicon. Replacement programming is a separate experimental vendor CLI workflow, not supported by the default preservation-mode Pico firmware. See [security detection](docs/SECURITY-DETECTION.md) and [GUI reference](gui/README.md).
 
-## Qualification sequence
+## Build and development
 
-1. [USB-only qualification](docs/USB-QUALIFICATION.md)
-2. [Electrical and expendable-target qualification](docs/HARDWARE-QUALIFICATION.md)
-3. [Security detection and backup acceptance](docs/SECURITY-DETECTION.md)
+- [BUILD.md](BUILD.md): reproducible SDK 1.5.1 build and CI coverage.
+- `config.h`, `bdm.c`, `bdm-*.pio`, `pio_functions.c`: probe GPIO, BDM commands and timing.
+- `usbdm.c`, `usb_descriptors.c`, `cmd_proc.c`: USB framing, descriptors and host dispatch.
+- `security_qg8.h`, `tests/`: classification and simulated regression tests.
+- `gui/`, `tools/`, `docs/`: Windows frontend, runtime acquisition and qualification documentation.
 
-The [PowerShell GUI](gui/README.md) is now maintained in this repository alongside the firmware. It includes experimental security reporting. Its hardware-free Windows self-tests pass; native DLL initialization and target-free enumeration passed on both x86 and x64 in the previous repository. Interactive GUI launch and physical USB enumeration have now been observed on one workstation; target operation remains unverified.
+Keep changes reviewable and preserve existing attribution. Do not commit private data, target firmware, photographs, local paths or logs. Record hardware results locally.
 
-Run from the repository root with `powershell.exe -NoProfile -STA -File .\gui\USBDM-Pi.ps1`. The hardware-free self-test uses `powershell.exe -NoProfile -File .\gui\USBDM-Pi.ps1 -SelfTest`. Both firmware and Windows CI workflows are maintained here.
+## Origins and licensing
 
-## Development and documentation
-
-This fork's `main` is the active integration baseline for future development and an eventual upstream pull request. The original upstream history is retained; the companion NXP-MC9S08QG8-firmware-re repository retains the detailed development history and historical build records. Do not delete it before preserving that history. No upstream pull request has been opened. Explain timing assumptions, units, ownership, buffer limits, error propagation and hardware side effects in comments; use Doxygen-style interfaces where appropriate. Retain existing copyright notices and attribution. Keep each functional change reviewable and report test coverage honestly.
-
-Never commit customer firmware, board images, private paths or logs. Do not erase or unsecure original devices. Validate programming separately on expendable replacement hardware.
-
-## Licensing
-
-See [LICENSE.md](LICENSE.md) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Existing copyright notices remain in effect. The standalone vendor-DLL package is assembled for validation; public distribution is gated on corresponding-source and inherited-code permission review.
+Credit to [Lorenzo Bartolini](https://github.com/lorenzobartolini00/USBDM-Pi) for the original RP2040 implementation. The upstream baseline is preserved in `archive/upstream-original` (commit `4c8757e`). Modernization adds bounded transport, preservation controls, Windows integration, tests and packaging; the integrated source snapshot `8a6ce3d` was imported with all 45 tracked file hashes verified. See [LICENSE.md](LICENSE.md) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Inherited code permission and exact vendor corresponding-source/redistribution review remain open; vendor DLLs are not published in combined artifacts. CI assembles and validates a local standalone ZIP without uploading it.

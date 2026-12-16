@@ -1,37 +1,30 @@
 # Windows dependencies
 
-Status: vendor documentation reviewed; actual Windows USB binding and native DLL execution not yet tested.
+The GUI requires Windows PowerShell 5.1. CI has validated x86 and x64 native initialization without a target. Initial physical USB detection with WINUSB was reported on one workstation; compatibility and automatic binding on other workstations are not guaranteed.
 
-## Obtain approved dependencies
+## Local runtime acquisition
 
-- Official USBDM downloads: https://sourceforge.net/projects/usbdm/files/
-- Driver instructions: https://usbdm.sourceforge.io/USBDM_V4.12/USBDM_JS16/html/driver_page.html
-- Software instructions: https://usbdm.sourceforge.io/USBDM_V4.12/USBDM_JS16/html/software_installation_page.html
+From the root of the combined package:
 
-The Windows software MSI and signed USB driver MSI are separate. The current listed software candidate is USBDM_4_12_1_340_Win.msi. Do not assume Windows 11 compatibility or driver approval. Use IT-approved installation if required; do not replace drivers or elevate automatically. The GUI itself requires Windows PowerShell 5.1.
+```powershell
+powershell.exe -NoProfile -File .\tools\Get-VendorRuntime.ps1
+```
 
-## Portable runtime plan
+This obtains the pinned official USBDM MSI listed in `tools/vendor-runtime-manifest.json`, verifies its hash, extracts the runtime and verifies DLL hashes. It creates local `lib/x86` and `lib/x64` directories. A full USBDM installation is not required for native GUI diagnostics. It does not install USB drivers, elevate automatically or install the standalone Memory Dump/Flash Programmer applications. Network and local execution permissions are required. Do not bypass IT policy or download individual DLLs from unofficial sites.
 
-Use the installed vendor DLL first, with its matching dependencies and process architecture. Then qualify a minimal local runtime extracted from an approved vendor distribution. Do not redistribute vendor binaries until license, provenance, dependency closure and hashes have been reviewed. Do not download individual DLLs from unofficial sites.
+The GUI searches these local directories and approved installed libraries, checks the PE machine field, displays the candidate path and asks for hash approval before loading. Match the DLL architecture to the PowerShell process. A correct PE machine field alone does not establish ABI compatibility.
 
-## API review
+## Driver binding
 
-Reference: https://usbdm.sourceforge.io/USBDM_V4.12/USBDM_JS16/html/_u_s_b_d_m___a_p_i_8h_source.html
+The firmware implements the Microsoft OS 1.0 compatible-ID response advertising WINUSB; extended interface properties are not implemented. Windows driver binding depends on policy and device identity. Use **USB driver status** for PnP inventory without loading a DLL. If binding fails, consult an administrator and use an approved driver installation if needed. See [USB qualification](USB-QUALIFICATION.md).
 
-The published header documents Windows WINAPI, an unsigned-byte device index, unsigned integer device count, and unsigned integer memory space/count/address. HCS08 target type is 1. The version encoding uses hexadecimal major/minor/patch fields (4.12.x corresponds to 0x040Cxx). FindDevices creates a list released by ReleaseDevices; the GUI now requests that cleanup before Exit. Header review is not binary ABI validation. Confirm actual exported functions and dependency architecture on the selected library. Do not invoke Connect with an original target: internal DLL behavior is not yet audited.
+- [Official USBDM downloads](https://sourceforge.net/projects/usbdm/files/)
+- [Vendor driver instructions](https://usbdm.sourceforge.io/USBDM_V4.12/USBDM_JS16/html/driver_page.html)
+- [Vendor software instructions](https://usbdm.sourceforge.io/USBDM_V4.12/USBDM_JS16/html/software_installation_page.html)
+- [Microsoft WinUSB automatic installation](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/automatic-installation-of-winusb)
 
-## USB driver direction
+## API and distribution
 
-Microsoft documents inbox WinUSB binding via Microsoft OS feature descriptors: https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/automatic-installation-of-winusb
+The [USBDM API header](https://usbdm.sourceforge.io/USBDM_V4.12/USBDM_JS16/html/_u_s_b_d_m___a_p_i_8h_source.html) documents WINAPI, an unsigned-byte device index, unsigned integer counts and addresses; HCS08 target type is 1, 4.12.x version encoding is 0x040Cxx. FindDevices creates a list released by ReleaseDevices. Target-free initialization and enumeration are not proof of target attach safety or correct physical readout.
 
-The existing Pico advertises an OS string but lacks the corresponding vendor descriptor handler. A future firmware change should implement and test the compatible ID and interface GUID descriptors without changing upstream USB endpoints. Automatic binding remains subject to Windows policy and device identity authorization. Test target-free on a permitted PC first.
-
-See [USB qualification](USB-QUALIFICATION.md). No driver or vendor DLL is currently bundled.
-
-## Local library discovery
-
-Place an approved matching USBDM DLL and its dependencies in `lib/x64` or `lib/x86` at the repository/package root. The GUI searches these folders and USBDM installation directories for candidate DLL names. It checks the PE machine field, displays the candidate path, and requests operator approval with SHA-256 before loading. This does not establish authenticity, export compatibility, or dependency closure. The USB driver status button uses Windows PnP inventory only. No library binaries are included. Automatic binding is still untested; the firmware now implements the OS 1.0 compatible-ID response but not extended interface properties.
-
-## Standalone distribution gate
-
-The combined workflow assembles a private standalone ZIP including both five-DLL runtimes, validates native initialization and enumeration without hardware, and verifies ZIP hashes. Public artifacts remain source-only plus project firmware until exact corresponding source, build provenance, license notices, and project licensing compatibility have been reviewed. Do not interpret an open-source project label or a generic source link as sufficient evidence of binary redistribution compliance. The official installer is pinned in tools/vendor-runtime-manifest.json; the runtime acquisition helper remains available for local use. Windows USB driver binding is separately qualified and no driver installation is automated.
+The combined CI artifact contains project firmware, GUI, documentation and acquisition tools, not vendor DLLs or drivers. CI separately assembles and checks a temporary standalone ZIP with both five-DLL runtimes, without uploading it. Do not redistribute vendor binaries until exact corresponding source, provenance, notices and project licensing compatibility have been reviewed.

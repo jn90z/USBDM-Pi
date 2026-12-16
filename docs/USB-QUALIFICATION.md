@@ -35,11 +35,11 @@ Get-PnpDevice -PresentOnly | Where-Object InstanceId -like '*VID_16D0&PID_0567*'
     Format-List Status,Class,FriendlyName,InstanceId
 ```
 
-Launch `powershell.exe -NoProfile -STA -File .\gui\USBDM-Pi.ps1` from the combined package. Click USB driver status first; this requires no vendor DLL. If approved local runtime DLLs are present, click Detect USB probe. Do not open any target utilities. Record Windows version, device status, driver provider/version, and enumeration results. Do not click program, erase, unlock or connect to target. If Windows shows a driver error, ask IT for an approved USBDM driver installation; do not bypass administrative policy.
+From the extracted package root, acquire the approved DLL runtime with `powershell.exe -NoProfile -File .\tools\Get-VendorRuntime.ps1` (see [Windows dependencies](WINDOWS-DEPENDENCIES.md)). Launch `powershell.exe -NoProfile -STA -File .\gui\USBDM-Pi.ps1` from the combined package. Click USB driver status first; this requires no vendor DLL. If approved local runtime DLLs are present, click Detect USB probe. Do not open any target utilities. Record Windows version, device status, driver provider/version, and enumeration results. Do not click program, erase, unlock or connect to target. If Windows shows a driver error, ask IT for an approved USBDM driver installation; do not bypass administrative policy.
 
 ## First physical USB bench result (2026-12-16)
 
-Tested combined build: [`237ce0cce31cc2ddcdd4f6d5790ea160cc2bc445`](https://github.com/jn90z/NXP-MC9S08QG8-firmware-re/commit/237ce0cce31cc2ddcdd4f6d5790ea160cc2bc445), [CI run 49822846474](https://github.com/jn90z/NXP-MC9S08QG8-firmware-re/actions/runs/49822846474).
+Tested combined build: `237ce0cce31cc2ddcdd4f6d5790ea160cc2bc445` (historical CI run 49822846474).
 
 Operator-reported results on a Windows PowerShell 5.1 workstation, using the combined package and locally acquired vendor runtime:
 

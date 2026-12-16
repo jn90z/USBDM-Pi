@@ -101,7 +101,7 @@ jobs:
           cp gui/USBDM-Pi.ps1 gui/README.md package/gui/
           cp tools/Get-VendorRuntime.ps1 tools/vendor-runtime-manifest.json tools/Inspect-Runtime.ps1 tools/Test-NativeRuntime.ps1 package/tools/
           cp README.md BUILD.md LICENSE.md THIRD_PARTY_NOTICES.md package/
-          cp docs/USB-QUALIFICATION.md docs/HARDWARE-QUALIFICATION.md docs/SECURITY-DETECTION.md docs/WINDOWS-DEPENDENCIES.md package/docs/
+          cp docs/USB-QUALIFICATION.md docs/HARDWARE-QUALIFICATION.md docs/SECURITY-DETECTION.md docs/WINDOWS-DEPENDENCIES.md docs/USBDM-Pi_Bench_Guide.pdf package/docs/
           printf 'Commit: %s\nBuild: %s\nEXPERIMENTAL: USB-only testing; no original target connection.\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" > package/BUILD-INFO.txt
           (cd package && find . -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
       - name: Upload unified experimental package
