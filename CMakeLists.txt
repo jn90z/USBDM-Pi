@@ -29,7 +29,12 @@ add_executable(usbdm-pi
     usbdm.c
     bdm.c
     usb_descriptors.c
+    probe_diag.c
 )
+option(USBDM_ENABLE_DIAGNOSTICS "Enable target-free GP15 bench diagnostics" ON)
+if(USBDM_ENABLE_DIAGNOSTICS)
+    target_compile_definitions(usbdm-pi PRIVATE USBDM_ENABLE_DIAGNOSTICS=1)
+endif()
 target_include_directories(usbdm-pi PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 
 # The SDK's pioasm host utility generates instruction arrays and helpers.

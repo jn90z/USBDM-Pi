@@ -131,7 +131,85 @@ function Find-NativeLibrary {
 # ---------------------------------------------------------------------------
 # 4. Hardware-free regression tests
 # ---------------------------------------------------------------------------
+function Initialize-ProbeDiagnostic([switch]$CompileOnly) {
+    if ('ProbeDiagnosticUsb' -as [type]) { return }
+    if($CompileOnly){$path='libusb-compile-only.dll'}else{
+    $arch=if((Get-ProcessMachine) -eq 0x8664){'x64'}else{'x86'}
+    $root=Split-Path -Parent $PSScriptRoot
+    $manifest=Get-Content -LiteralPath (Join-Path $root 'tools/vendor-runtime-manifest.json') -Raw | ConvertFrom-Json
+    $path=Join-Path $root "lib/$arch/libusb-1.0.dll"
+    if(!(Test-Path -LiteralPath $path -PathType Leaf)){throw 'Run tools/Get-VendorRuntime.ps1 first to acquire the approved local runtime.'}
+    $path=[IO.Path]::GetFullPath($path)
+    if((Get-PeMachine $path) -ne (Get-ProcessMachine)){throw 'libusb architecture mismatch.'}
+    if((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $manifest.files.$arch.'libusb-1.0.dll'){throw 'libusb hash does not match the pinned manifest.'}
+    }
+    $escaped=$path.Replace('"','""')
+    $source=@"
+using System;
+using System.Runtime.InteropServices;
+public sealed class ProbeDiagnosticUsb : IDisposable {
+    const string Library = @"$escaped";
+    [DllImport(Library, CallingConvention=CallingConvention.StdCall)] static extern int libusb_init(out IntPtr ctx);
+    [DllImport(Library, CallingConvention=CallingConvention.StdCall)] static extern void libusb_exit(IntPtr ctx);
+    [DllImport(Library, CallingConvention=CallingConvention.StdCall)] static extern IntPtr libusb_get_device_list(IntPtr ctx, out IntPtr list);
+    [DllImport(Library, CallingConvention=CallingConvention.StdCall)] static extern void libusb_free_device_list(IntPtr list, int unref);
+    [DllImport(Library, CallingConvention=CallingConvention.StdCall)] static extern int libusb_get_device_descriptor(IntPtr device, [Out] byte[] desc);
+    [DllImport(Library, CallingConvention=CallingConvention.StdCall)] static extern int libusb_open(IntPtr device, out IntPtr handle);
+    [DllImport(Library, CallingConvention=CallingConvention.StdCall)] static extern void libusb_close(IntPtr handle);
+    [DllImport(Library, CallingConvention=CallingConvention.StdCall)] static extern int libusb_claim_interface(IntPtr handle, int iface);
+    [DllImport(Library, CallingConvention=CallingConvention.StdCall)] static extern int libusb_release_interface(IntPtr handle, int iface);
+    [DllImport(Library, CallingConvention=CallingConvention.StdCall)] static extern int libusb_bulk_transfer(IntPtr handle, byte endpoint, [In,Out] byte[] data, int length, out int actual, uint timeout);
+    IntPtr ctx, handle;
+    bool initialized, claimed;
+    static void Check(int rc, string operation) {
+        if (rc != 0) throw new InvalidOperationException(operation + " failed (libusb " + rc + ").");
+    }
+    public ProbeDiagnosticUsb() {
+        IntPtr list = IntPtr.Zero;
+        try {
+            Check(libusb_init(out ctx), "Initialize"); initialized=true;
+            long count=libusb_get_device_list(ctx,out list).ToInt64();
+            if(count<0) throw new InvalidOperationException("USB enumeration failed: "+count);
+            IntPtr match=IntPtr.Zero; int matches=0;
+            for(long i=0;i<count;i++) {
+                IntPtr dev=Marshal.ReadIntPtr(list,checked((int)(i*IntPtr.Size)));
+                byte[] desc=new byte[18];
+                if(libusb_get_device_descriptor(dev,desc)!=0) continue;
+                if(desc[8]==0xd0 && desc[9]==0x16 && desc[10]==0x67 && desc[11]==0x05) {match=dev;matches++;}
+            }
+            if(matches!=1) throw new InvalidOperationException("Connect exactly one matching Pico probe.");
+            Check(libusb_open(match,out handle),"Open probe");
+            Check(libusb_claim_interface(handle,0),"Claim interface");claimed=true;
+        } catch {
+            if(list!=IntPtr.Zero){libusb_free_device_list(list,1);list=IntPtr.Zero;}
+            Dispose();throw;
+        } finally {if(list!=IntPtr.Zero)libusb_free_device_list(list,1);}
+    }
+    public byte[] Exchange(byte[] request,int expected) {
+        if(!claimed)throw new InvalidOperationException("Probe not open.");
+        int n;
+        Check(libusb_bulk_transfer(handle,0x01,request,request.Length,out n,500),"Bulk OUT");
+        if(n!=request.Length)throw new InvalidOperationException("Short USB request.");
+        byte[] response=new byte[64];
+        Check(libusb_bulk_transfer(handle,0x82,response,response.Length,out n,500),"Bulk IN");
+        if(n<1)throw new InvalidOperationException("Empty USB reply.");
+        if(response[0]!=0)throw new InvalidOperationException("Probe rejected command (status "+response[0]+").");
+        if(n!=expected)throw new InvalidOperationException("Unexpected diagnostic reply length.");
+        Array.Resize(ref response,n);return response;
+    }
+    public void Dispose() {
+        if(claimed){libusb_release_interface(handle,0);claimed=false;}
+        if(handle!=IntPtr.Zero){libusb_close(handle);handle=IntPtr.Zero;}
+        if(initialized){libusb_exit(ctx);initialized=false;}
+    }
+}
+"@
+    Add-Type -TypeDefinition $source
+}
+
 if($SelfTest){
+    Initialize-ProbeDiagnostic -CompileOnly
+    if(!('ProbeDiagnosticUsb' -as [type])){throw 'Probe diagnostic interop compilation failed'}
     $p=Join-Path ([IO.Path]::GetTempPath()) (([guid]::NewGuid().ToString())+'.s19')
     try{
         $b=New-Object byte[] $script:FlashSize
@@ -447,6 +525,99 @@ $securityLabel.Text='Security: UNKNOWN'
 $securityLabel.SetBounds(16,430,814,24)
 $f.Controls.Add($securityLabel)
 $log.SetBounds(16,460,814,184)
+
+
+# ---------------------------------------------------------------------------
+# 8. Target-disconnected electrical probe diagnostic (private bulk protocol)
+# ---------------------------------------------------------------------------
+# Use the pinned libusb runtime directly, not the vendor target API.
+# The modal dialog owns the USB interface; no target utilities can run here.
+function Invoke-ProbeOutputTest {
+    # Never reuse the target-wiring or replacement-target acknowledgements.
+    if([Windows.Forms.MessageBox]::Show('Disconnect ALL target wires (including BKGD, ground and power). Connect only the Pico USB cable. GP15 can drive 3.3 V. Is the target physically disconnected?','Probe Output Test','YesNo','Warning','Button2') -ne 'Yes'){return}
+    $ack.Checked=$false;$replacement.Checked=$false;$securityLabel.Text='Security: UNKNOWN'
+    Initialize-ProbeDiagnostic
+    $usb=New-Object ProbeDiagnosticUsb
+    $verified=$false
+    $dialog=$null;$timer=$null
+    try {
+        $reply=$usb.Exchange([byte[]]@(2,0xE0),6)
+        if($reply[1] -ne 0x50 -or $reply[2] -ne 0x44 -or $reply[3] -ne 1){throw 'Unsupported probe firmware. Flash the matching experimental UF2.'}
+        $verified=$true
+        # Do not inherit another session's active output.
+        [void]$usb.Exchange([byte[]]@(2,0xE2),1)
+        $dialog=New-Object Windows.Forms.Form
+        $dialog.Text='GP15 Probe Output Test (target disconnected)'
+        $dialog.ClientSize=New-Object Drawing.Size(480,230)
+        $dialog.StartPosition='CenterParent';$dialog.FormBorderStyle='FixedDialog'
+        $dialog.MaximizeBox=$false;$dialog.MinimizeBox=$false
+        $info=New-Object Windows.Forms.Label
+        $info.Text="USB only. GP15 to meter/scope, reference to Pico GND. Each test expires in 10 seconds. Do not attach a target."
+        $info.SetBounds(12,12,456,48);$dialog.Controls.Add($info)
+        $mode=New-Object Windows.Forms.ComboBox
+        $mode.DropDownStyle='DropDownList';$mode.SetBounds(12,68,456,28)
+        [void]$mode.Items.AddRange([object[]]@('High impedance','HIGH (3.3 V)','LOW (0 V)','1 Hz square wave','1 kHz square wave','BDM SYNC (single pulse)'))
+        $mode.SelectedIndex=0;$dialog.Controls.Add($mode)
+        $status=New-Object Windows.Forms.Label
+        $status.Text='Ready; GP15 released.';$status.SetBounds(12,112,456,36);$dialog.Controls.Add($status)
+        $start=New-Object Windows.Forms.Button
+        $start.Text='Start (10 s max)';$start.SetBounds(12,168,148,34);$dialog.Controls.Add($start)
+        $stop=New-Object Windows.Forms.Button
+        $stop.Text='Stop / release';$stop.SetBounds(168,168,148,34);$stop.Enabled=$false;$dialog.Controls.Add($stop)
+        $close=New-Object Windows.Forms.Button
+        $close.Text='Close';$close.SetBounds(324,168,144,34);$dialog.Controls.Add($close)
+        $timer=New-Object Windows.Forms.Timer
+        $timer.Interval=250
+        # Query firmware state rather than assuming the host timer controls GP15.
+        $timer.Add_Tick({
+            try {
+                $r=$usb.Exchange([byte[]]@(2,0xE0),6)
+                if($r[1] -ne 0x50 -or $r[2] -ne 0x44 -or $r[3] -ne 1){throw 'Invalid diagnostic reply.'}
+                if($r[4] -eq 0){$timer.Stop();$status.Text='Released by firmware.';$start.Enabled=$true;$stop.Enabled=$false;$mode.Enabled=$true}
+            } catch {
+                $timer.Stop();$start.Enabled=$false;$stop.Enabled=$false
+                $status.Text='USB lost or unresponsive. Firmware deadline still applies.'
+                Log ('Diagnostic query failed: '+$_.Exception.Message)
+                try{[void]$usb.Exchange([byte[]]@(2,0xE2),1)}catch{}
+            }
+        }.GetNewClosure())
+        $start.Add_Click({
+            $start.Enabled=$false;$mode.Enabled=$false;$stop.Enabled=$true
+            try {
+                [void]$usb.Exchange([byte[]]@(4,0xE1,$mode.SelectedIndex,0xA5),1)
+                $status.Text='Active: '+$mode.Text+' (10 s maximum)'
+                Log ('GP15 diagnostic started: '+$mode.Text);$timer.Start()
+            } catch {
+                $status.Text='Start failed; releasing or waiting for firmware timeout.'
+                $stop.Enabled=$false
+                Log ('Diagnostic start failed: '+$_.Exception.Message)
+                try{[void]$usb.Exchange([byte[]]@(2,0xE2),1)}catch{}
+            }
+        }.GetNewClosure())
+        $stop.Add_Click({
+            $timer.Stop()
+            try {
+                [void]$usb.Exchange([byte[]]@(2,0xE2),1)
+                $status.Text='Released.';$start.Enabled=$true;$mode.Enabled=$true
+                Log 'GP15 diagnostic stopped.'
+            } catch {
+                $status.Text='Stop unconfirmed; firmware deadline still applies.'
+                Log ('Diagnostic stop failed: '+$_.Exception.Message)
+            } finally {$stop.Enabled=$false}
+        }.GetNewClosure())
+        $close.Add_Click({$dialog.Close()}.GetNewClosure())
+        [void]$dialog.ShowDialog($f)
+    } finally {
+        if($timer){$timer.Stop();$timer.Dispose()}
+        if($verified){
+            try{[void]$usb.Exchange([byte[]]@(2,0xE2),1);Log 'GP15 released on dialog close.'}
+            catch{Log 'Release unconfirmed; disconnect USB and allow firmware timeout before attaching a target.'}
+        }
+        $usb.Dispose()
+        if($dialog){$dialog.Dispose()}
+    }
+}
+Button 'Probe Output Test' 613 300 217 {Invoke-ProbeOutputTest}
 
 Log 'Ready. Start with USB driver status and Detect USB probe, with ALL target wires disconnected. Do not connect original targets until hardware qualification is complete.'
 [void]$f.ShowDialog()

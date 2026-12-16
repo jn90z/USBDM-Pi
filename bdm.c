@@ -58,6 +58,10 @@ static void bdm_abort(void)
     gpio_disable_pulls(DATA_PIN);
 }
 
+/* The diagnostic owns GP15 only after the legacy transport is parked.
+ * Its next ordinary command must synchronize afresh. */
+void bdm_probe_release(void) { bdm_abort(); }
+
 // Data buffer
 //! @note : Format
 //!         - [0]    = # of bytes to tx (up to 4)

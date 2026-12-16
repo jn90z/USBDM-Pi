@@ -17,6 +17,7 @@
 #include "pio_functions.h"
 #include "bdm.h"
 #include "config.h"
+#include "probe_diag.h"
 
 enum  {
   BLINK_COMMAND_OK = 125,
@@ -70,6 +71,9 @@ void tud_mount_cb(void)
 // Invoked when device is unmounted
 void tud_umount_cb(void)
 {
+  #if USBDM_ENABLE_DIAGNOSTICS
+  probe_diag_stop();
+  #endif
   usbdm_reset_session();
   blink_interval_ms = BLINK_NOT_MOUNTED;
 }
@@ -77,6 +81,22 @@ void tud_umount_cb(void)
 //--------------------------------------------------------------------+
 // Device init
 //--------------------------------------------------------------------+
+
+// USB suspend also covers loss of host signalling on a separately powered Pico.
+void tud_suspend_cb(bool remote_wakeup_en)
+{
+  (void)remote_wakeup_en;
+#if USBDM_ENABLE_DIAGNOSTICS
+  probe_diag_stop();
+#endif
+  usbdm_reset_session();
+  blink_interval_ms = BLINK_SUSPENDED;
+}
+
+void tud_resume_cb(void)
+{
+  blink_interval_ms = BLINK_MOUNTED;
+}
 void device_init(void)
 {
   // Derive system clock from the PLL configuration in config.h (128 MHz).
@@ -94,7 +114,11 @@ void usbdm_task(void)
 #if !USBDM_READ_ONLY
   static bool previous_button = false;
   bool button = board_button_read() != 0;
-  if (button && !previous_button)
+  if (button && !previous_button
+#if USBDM_ENABLE_DIAGNOSTICS
+      && !probe_diag_active()
+#endif
+  )
   {
     bdm_clear_error();
     bdm_connect();

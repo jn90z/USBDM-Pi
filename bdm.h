@@ -1,3 +1,5 @@
+void bdm_probe_release(void);
+
 #include "pico/stdlib.h"
 
 #define ACK_ENABLE	    ((uint8_t)0xD5)

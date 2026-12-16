@@ -12,6 +12,7 @@
 
 #include "bdm.h"
 #include "security_qg8.h"
+#include "probe_diag.h"
 
 //! Options for the BDM
 //!
@@ -111,6 +112,40 @@ uint8_t command_exec(uint8_t* command_buffer)
 
   // Default response size (maybe will be changed inside a function)
   response_size = 1;
+
+  /* Dedicated, target-free protocol; no access to ordinary BDM handlers.
+   * Confirmation is an operator assertion, not electrical target detection.
+   * The existing preservation allowlist below remains unchanged. */
+#if USBDM_ENABLE_DIAGNOSTICS
+  if ((uint8_t)command == PROBE_DIAG_QUERY ||
+      (uint8_t)command == PROBE_DIAG_START ||
+      (uint8_t)command == PROBE_DIAG_STOP)
+  {
+    command_status = BDM_RC_ILLEGAL_PARAMS;
+    if ((uint8_t)command == PROBE_DIAG_QUERY && command_size == 2) {
+      command_status = BDM_RC_OK;
+      command_buffer[1] = 'P'; command_buffer[2] = 'D';
+      command_buffer[3] = PROBE_DIAG_VERSION;
+      command_buffer[4] = probe_diag_active();
+      command_buffer[5] = probe_diag_mode();
+      response_size = 6;
+    } else if ((uint8_t)command == PROBE_DIAG_STOP && command_size == 2) {
+      probe_diag_stop();
+      command_status = BDM_RC_OK;
+    } else if ((uint8_t)command == PROBE_DIAG_START && command_size == 4 &&
+               command_buffer[2] <= PROBE_SYNC &&
+               command_buffer[3] == PROBE_DIAG_CONFIRM) {
+      command_status = probe_diag_active() ? BDM_RC_BUSY :
+        (probe_diag_start(command_buffer[2]) ? BDM_RC_OK : BDM_RC_FAIL);
+    }
+    command_buffer[0] = command_status;
+    return response_size;
+  }
+  if (probe_diag_active()) {
+    command_buffer[0] = command_status = BDM_RC_BUSY;
+    return 1;
+  }
+#endif
 
   /* Validate all input fields before a handler can consume them. The
    * packet assembler guarantees storage capacity, not command semantics.

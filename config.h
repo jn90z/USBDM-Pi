@@ -7,8 +7,8 @@
 #define USBDM_READ_ONLY 1
 #endif
 
-/* Bench output diagnostics are opt-in until the host controls and
- * electrical qualification are complete. This flag never enables writes. */
+/* Target-disconnected bench output diagnostics. CMake enables this in
+ * standard builds; this independent flag never enables target writes. */
 #ifndef USBDM_ENABLE_DIAGNOSTICS
 #define USBDM_ENABLE_DIAGNOSTICS 0
 #endif

@@ -47,3 +47,46 @@ Store firmware images, logs and local configuration privately outside the checko
 - [USBDM API header](https://usbdm.sourceforge.io/USBDM_V4.12/USBDM_JS16/html/_u_s_b_d_m___a_p_i_8h_source.html)
 - [USBDM flash programmer CLI](https://usbdm.sourceforge.io/USBDM_V4.12/USBDM_FlashProgrammers/html/index.html)
 - [Official USBDM downloads](https://sourceforge.net/projects/usbdm/files/)
+
+
+## GP15 Probe Output Test (USB-only)
+
+The standard experimental CI build enables the target-free diagnostic
+(`-DUSBDM_ENABLE_DIAGNOSTICS=ON`); the read-only target protections remain
+enabled. To omit the diagnostic, configure CMake with
+`-DUSBDM_ENABLE_DIAGNOSTICS=OFF`.
+
+1. Disconnect **all** target wires. Connect only the Pico by USB.
+2. Use the matching UF2 and PowerShell GUI from the same build. Acquire the
+   pinned local runtime with `tools/Get-VendorRuntime.ps1` if needed.
+3. Open **Probe Output Test**, confirm the target is physically disconnected,
+   and measure GP15 (physical pin 20 on original Pico) relative to Pico GND
+   with a high-impedance meter or oscilloscope. Never apply external voltage.
+4. Select a mode and press **Start (10 s max)**. Stop or close to release GP15.
+   Wait until release is confirmed before reconnecting any target.
+
+| Mode | Expected unloaded output |
+| --- | --- |
+| High impedance | Input, internal pulls disabled |
+| HIGH | Approximately 3.3 V |
+| LOW | Approximately 0 V |
+| 1 Hz square wave | Nominal 50% duty, 500 ms half-period |
+| 1 kHz square wave | Nominal 50% duty, 500 us half-period |
+| BDM SYNC | One synthetic nominal 64 us low pulse, brief high speed-up, then high impedance; use a scope with single-shot trigger |
+
+The Pico enforces a non-renewable 10-second lease using an alarm IRQ,
+independent of the GUI. Stop, USB unmount and USB suspend release the pin;
+host process failure is bounded by the same deadline. No normal bulk BDM
+command is dispatched while the lease is active. The legacy BDM state is
+invalidated before diagnostic ownership; no memory read, write, erase,
+reset, unlock or target power operation is part of this feature.
+The confirmation is an operator assertion, not electrical target detection.
+
+Private bulk wire protocol (hex, length includes itself): query `02 E0`
+returns `00 50 44 01 active mode`; start `04 E1 mode A5` returns one status
+byte (mode 0–5 in the table order; A5 asserts disconnected-target confirmation);
+stop `02 E2` returns one status byte. Busy and invalid requests fail closed.
+Query identifies diagnostic protocol version 1 before the GUI sends a start.
+Electrical waveform timing, disconnect behavior and Windows hardware
+compatibility remain subject to physical bench qualification; CI is not
+a substitute for these measurements.

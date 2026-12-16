@@ -28,6 +28,8 @@ jobs:
         run: python3 tests/test_preservation_gate.py
       - name: Run dispatcher preservation regressions
         run: python3 tests/test_dispatcher.py
+      - name: Run probe output regressions
+        run: python3 tests/test_probe_diag.py
       - name: Run WinUSB descriptor regressions
         run: python3 tests/test_winusb_descriptor.py
       - name: Install ARM compiler and build tools
@@ -45,7 +47,7 @@ jobs:
           git -C "$RUNNER_TEMP/pico-sdk" rev-parse HEAD
           git -C "$RUNNER_TEMP/pico-sdk" submodule status --recursive
       - name: Configure RP2040 build
-        run: cmake -S . -B build -G Ninja -DPICO_BOARD=pico -DPICO_SDK_PATH="$RUNNER_TEMP/pico-sdk"
+        run: cmake -S . -B build -G Ninja -DPICO_BOARD=pico -DUSBDM_ENABLE_DIAGNOSTICS=ON -DPICO_SDK_PATH="$RUNNER_TEMP/pico-sdk"
       - name: Compile firmware
         run: cmake --build build --parallel 2
       - name: Check generated firmware

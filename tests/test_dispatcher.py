@@ -26,12 +26,20 @@ prefix = r"""
 #include <stdint.h>
 #include <string.h>
 #define USBDM_READ_ONLY 1
+#define USBDM_ENABLE_DIAGNOSTICS 1
+#include "probe_diag.h"
+static bool diag_active;
+static uint8_t diag_mode;
+bool probe_diag_active(void){return diag_active;}
+uint8_t probe_diag_mode(void){return diag_mode;}
+bool probe_diag_start(uint8_t m){diag_active=true;diag_mode=m;return true;}
+void probe_diag_stop(void){diag_active=false;diag_mode=0;}
 #define MAX_COMMAND_SIZE 254
 #define MS_Byte 1
 #define T_HCS08 1
 #define BDM_TARGET_VDD_OFF 0
 enum { BDM_RC_OK, BDM_RC_ILLEGAL_PARAMS, BDM_RC_FEATURE_NOT_SUPPORTED,
-       BDM_RC_BKGD_TIMEOUT, BDM_RC_FAIL };
+       BDM_RC_BKGD_TIMEOUT, BDM_RC_FAIL, BDM_RC_BUSY };
 typedef uint8_t USBDM_ErrorCode;
 typedef unsigned BDMCommands;
 static uint8_t bdm_option[10];
@@ -63,12 +71,26 @@ int main(void)
         buf[2]=1; buf[3]=1; buf[6]=0xE0;
         switch(cmd){
           case 0: continue; /* Returns previous command status. */
+          case PROBE_DIAG_QUERY: case PROBE_DIAG_START: case PROBE_DIAG_STOP:
+            expect(buf,BDM_RC_ILLEGAL_PARAMS,0); break;
           case 1: case 4: case 5: case 15: case 17: case 20:
           case 27: case 31: case 33:
             expect(buf,BDM_RC_OK,1); break;
           default: expect(buf,BDM_RC_FEATURE_NOT_SUPPORTED,0); break;
         }
     }
+    /* Confirmed diagnostic commands never call a target handler. */
+    memset(buf,0,sizeof(buf)); buf[0]=2; buf[1]=PROBE_DIAG_QUERY;
+    assert(command_exec(buf)==6 && buf[0]==BDM_RC_OK && buf[1]=='P' && buf[2]=='D' && buf[3]==1 && !buf[4]);
+    buf[0]=4;buf[1]=PROBE_DIAG_START;buf[2]=PROBE_HIGH;buf[3]=0;
+    expect(buf,BDM_RC_ILLEGAL_PARAMS,0);assert(!diag_active);
+    buf[0]=4;buf[3]=PROBE_DIAG_CONFIRM;expect(buf,BDM_RC_OK,0);assert(diag_active);
+    buf[0]=4;expect(buf,BDM_RC_BUSY,0);
+    for(unsigned cmd=0;cmd<256;cmd++) {
+        if(cmd==PROBE_DIAG_QUERY || cmd==PROBE_DIAG_START || cmd==PROBE_DIAG_STOP) continue;
+        buf[0]=32;buf[1]=cmd;expect(buf,BDM_RC_BUSY,0);
+    }
+    buf[0]=2;buf[1]=PROBE_DIAG_STOP;expect(buf,BDM_RC_OK,0);assert(!diag_active);
     /* Explicit VDD-off is accepted without reaching a target handler. */
     memset(buf,0,sizeof(buf)); buf[0]=4; buf[1]=2;
     expect(buf,BDM_RC_OK,0);
@@ -101,6 +123,6 @@ with tempfile.TemporaryDirectory() as directory:
     c.write_text(prefix+body+harness)
     exe=path/"dispatcher"
     subprocess.run(["cc","-std=c11","-Wall","-Wextra","-Werror",
-                    "-fsanitize=undefined",str(c),"-o",str(exe)],check=True)
+                    "-fsanitize=undefined","-I",str(ROOT),str(c),"-o",str(exe)],check=True)
     subprocess.run([str(exe)],check=True)
 print("Dispatcher preservation regressions passed")
