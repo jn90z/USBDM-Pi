@@ -100,3 +100,7 @@ Query identifies diagnostic protocol version 1 before the GUI sends a start.
 Electrical waveform timing, disconnect behavior and Windows hardware
 compatibility remain subject to physical bench qualification; CI is not
 a substitute for these measurements.
+
+## Type and protocol hardening
+
+Project headers use inclusion guards and explicit type dependencies. The bulk dispatcher validates actual received length and response capacity. Wire integers are decoded explicitly; legacy SET_SPEED/SET_OPTIONS preserve the prior RP2040 little-endian behavior pending host qualification. The private Windows adapter rejects all non-diagnostic requests. Project C sources receive stronger compiler diagnostics; selected interface and format warnings fail the build. CI checks byte-order round trips and builds both diagnostics configurations. These checks do not make C memory-safe or qualify physical USB/native ABI behavior. The preservation allowlist and flash-security gate remain unchanged.

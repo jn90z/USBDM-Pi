@@ -1,4 +1,9 @@
-#include "device/usbd.h"
+#ifndef USBDM_PI_CMD_PROC_H
+#define USBDM_PI_CMD_PROC_H
+
+#include <stddef.h>
+#include <stdint.h>
+#include "usbdm.h"
 
 //! Memory space indicator - includes element size
 //!
@@ -65,7 +70,7 @@ uint8_t _cmd_usbdm_get_capabilities(uint8_t* command_buffer);
 uint8_t _cmd_usbdm_set_options(uint8_t* command_buffer);
 uint8_t _cmd_usbdm_control_pins(uint8_t* command_buffer);
 
-uint8_t _cmd_usbdm_connect();
+uint8_t _cmd_usbdm_connect(void);
 uint8_t _cmd_usbdm_set_speed(uint8_t* command_buffer);
 uint8_t _cmd_usbdm_get_speed(uint8_t* command_buffer);
 
@@ -87,5 +92,8 @@ uint8_t _cmd_usbdm_write_mem(uint8_t* command_buffer);
 uint8_t _cmd_usbdm_read_mem(uint8_t* command_buffer);
 
 // Processes all commands received over USB
-uint8_t command_exec(uint8_t* command_buffer);
+/* In-place request/response buffer; caller supplies actual received size and capacity. */
+uint8_t command_exec(uint8_t *command_buffer, size_t received_size, size_t capacity);
 void set_command_status(uint8_t status);
+
+#endif /* USBDM_PI_CMD_PROC_H */

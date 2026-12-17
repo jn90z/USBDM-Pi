@@ -1,6 +1,11 @@
-void bdm_probe_release(void);
+#ifndef USBDM_PI_BDM_H
+#define USBDM_PI_BDM_H
 
+#include <stdbool.h>
+#include <stdint.h>
 #include "pico/stdlib.h"
+
+void bdm_probe_release(void);
 
 #define ACK_ENABLE	    ((uint8_t)0xD5)
 #define ACK_DISABLED	((uint8_t)0xD6)
@@ -54,7 +59,7 @@ enum{
 /** Reset/check sticky transport failure for a single host request. */
 void bdm_clear_error(void);
 bool bdm_has_error(void);
-uint bdm_command_exec(void);
+uint32_t bdm_command_exec(void);
 
 //=====================================================================================
 // BDM commands
@@ -89,3 +94,5 @@ void bdm_cmd_write_byte(uint8_t addr_h, uint8_t addr_l, uint8_t data);
 void bdm_cmd_write_next(uint8_t data);
 void bdm_cmd_read_byte(uint8_t addr_h, uint8_t addr_l, uint8_t *data_ptr);
 void bdm_cmd_read_next(uint8_t *data_ptr);
+
+#endif /* USBDM_PI_BDM_H */

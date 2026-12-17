@@ -34,8 +34,9 @@ static void bdm_probe_release(void){parks++;output=false;}
 static uint64_t time_us_64(void){return now;}
 static void busy_wait_us_32(unsigned t){now+=t;}
 static void busy_wait_at_least_cycles(unsigned t){(void)t;}
-static alarm_id_t add_alarm_in_us(uint64_t t,callback fn,void *arg,bool fire){
-    (void)arg;(void)fire;delay=t;cb=fn;return fail_alarm?-1:1;
+static uint64_t from_us_since_boot(uint64_t t){return t;}
+static alarm_id_t add_alarm_at(uint64_t t,callback fn,void *arg,bool fire){
+    (void)arg;(void)fire;delay=t-now;cb=fn;return fail_alarm?-1:1;
 }
 static bool cancel_alarm(alarm_id_t id){assert(id==1);cancels++;return true;}
 """
@@ -49,6 +50,9 @@ int main(void){
     for(unsigned m=0;m<=PROBE_SYNC;m++){
         now=100;assert(probe_diag_start(m));assert(probe_diag_active());
         assert(probe_diag_mode()==m);
+        bool running=false; uint8_t snapshot=255;
+        probe_diag_snapshot(&running,&snapshot);
+        assert(running && snapshot==m);
         assert(!probe_diag_start(PROBE_HIGH));
         assert(output==(m!=PROBE_HIZ && m!=PROBE_SYNC));
         if(m==PROBE_HIGH || m==PROBE_LOW)assert(pin==(m==PROBE_HIGH));

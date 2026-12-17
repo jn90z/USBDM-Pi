@@ -43,8 +43,9 @@ static size_t tud_vendor_write(const void *p, size_t n) {
 }
 static uint32_t tud_vendor_flush(void) { return 0; }
 static void set_command_status(int code) { (void)code; }
-static uint8_t command_exec(uint8_t *p) {
-    calls++; memcpy(request,p,p[0]);
+static uint8_t command_exec(uint8_t *p,size_t received,size_t capacity) {
+    assert(received==p[0] && capacity==sizeof(request));
+    calls++; memcpy(request,p,received);
     p[0]=0; p[1]=0xA5; p[2]=0x5A; return 3;
 }
 USBDM_ErrorCode send_USB_error_response(USBDM_ErrorCode code, uint8_t size);

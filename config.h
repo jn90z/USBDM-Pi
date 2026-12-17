@@ -1,3 +1,7 @@
+#ifndef USBDM_PI_CONFIG_H
+#define USBDM_PI_CONFIG_H
+#include <stdbool.h>
+#include <stdint.h>
 /** @file config.h
  * Compile-time programmer configuration. Preservation mode is enabled by
  * default and cannot be disabled by a USB command. A separate explicit
@@ -92,3 +96,5 @@
 #define ICP_VERSION_SW (2<<4|6) // 2.6
 
 #define MAX_COMMAND_SIZE       (254)
+
+#endif /* USBDM_PI_CONFIG_H */

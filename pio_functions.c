@@ -17,14 +17,14 @@ void measure_freqs(void) {
     uint f_clk_adc = frequency_count_khz(CLOCKS_FC0_SRC_VALUE_CLK_ADC);
     uint f_clk_rtc = frequency_count_khz(CLOCKS_FC0_SRC_VALUE_CLK_RTC);
 
-    printf("pll_sys  = %dkHz\n", f_pll_sys);
-    printf("pll_usb  = %dkHz\n", f_pll_usb);
-    printf("rosc     = %dkHz\n", f_rosc);
-    printf("clk_sys  = %dkHz\n", f_clk_sys);
-    printf("clk_peri = %dkHz\n", f_clk_peri);
-    printf("clk_usb  = %dkHz\n", f_clk_usb);
-    printf("clk_adc  = %dkHz\n", f_clk_adc);
-    printf("clk_rtc  = %dkHz\n", f_clk_rtc);
+    printf("pll_sys  = %ukHz\n", f_pll_sys);
+    printf("pll_usb  = %ukHz\n", f_pll_usb);
+    printf("rosc     = %ukHz\n", f_rosc);
+    printf("clk_sys  = %ukHz\n", f_clk_sys);
+    printf("clk_peri = %ukHz\n", f_clk_peri);
+    printf("clk_usb  = %ukHz\n", f_clk_usb);
+    printf("clk_adc  = %ukHz\n", f_clk_adc);
+    printf("clk_rtc  = %ukHz\n", f_clk_rtc);
 
     // Can't measure clk_ref / xosc as it is the ref
 }
@@ -53,7 +53,7 @@ void start_usb_connection(void)
 void fill_tx_fifo(PIO pio, uint sm, uint *data, uint length, uint bit, bool shift_right)
 {
     // Put data in TX FIFO. 
-    for(int i = 0; i< length; i++)
+    for (uint i = 0; i < length; ++i)
     {
         if (!put_tx_fifo(pio, sm, data[i], bit, shift_right)) return;
     }

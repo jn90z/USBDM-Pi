@@ -17,6 +17,8 @@ enum probe_diag_mode {
 
 bool probe_diag_active(void);
 uint8_t probe_diag_mode(void);
+/* Snapshot the IRQ-owned fields together for a coherent wire reply. */
+void probe_diag_snapshot(bool *running, uint8_t *current_mode);
 bool probe_diag_start(uint8_t mode);
 void probe_diag_stop(void);
 #endif

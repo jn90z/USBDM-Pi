@@ -18,6 +18,12 @@ jobs:
       - name: Check out programmer source
         uses: actions/checkout@v4
       # Exercise the production transport with mocked USB endpoints before cross-compiling.
+      - name: Run wire type and header regressions
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror -Wconversion -Wsign-conversion -fsanitize=undefined tests/test_wire_types.c -o /tmp/test_wire_types
+          /tmp/test_wire_types
+      - name: Run legacy helper boundary regressions
+        run: python3 tests/test_legacy_helpers.py
       - name: Run host USB transport regressions
         run: python3 tests/test_usb_transport.py
       - name: Run QG8 security classification regressions
@@ -50,6 +56,10 @@ jobs:
         run: cmake -S . -B build -G Ninja -DPICO_BOARD=pico -DUSBDM_ENABLE_DIAGNOSTICS=ON -DPICO_SDK_PATH="$RUNNER_TEMP/pico-sdk"
       - name: Compile firmware
         run: cmake --build build --parallel 2
+      - name: Compile diagnostics-disabled variant (preservation remains enabled)
+        run: |
+          cmake -S . -B build-no-diag -G Ninja -DPICO_BOARD=pico -DUSBDM_ENABLE_DIAGNOSTICS=OFF -DPICO_SDK_PATH="$RUNNER_TEMP/pico-sdk"
+          cmake --build build-no-diag --parallel 2
       - name: Check generated firmware
         run: |
           test -s build/usbdm-pi.uf2

@@ -1,3 +1,6 @@
+#ifndef USBDM_PI_COMMANDS_H
+#define USBDM_PI_COMMANDS_H
+
 #define ACK_ENABLE	    "D5/d"		    //	1101 0101 + delay
 #define ACK_DISABLED	"D6/d"		    //	1101 0110 + delay
 #define BACKGROUND	    "90/d"		    //	1001 0000 + delay
@@ -33,3 +36,5 @@
 #define WRITE_BYTE_WS   "C1/AAAA/WD/d/SS"	//	1100 0001 + tx address + write + delay + read SS
 #define READ_BKPT 	    "E2/RBKP"		    //	1110 0010 + read BKPT
 #define WRITE_BKPT 	    "C2/WBKP"		    //	1100 0010 + write BKPT
+
+#endif /* USBDM_PI_COMMANDS_H */

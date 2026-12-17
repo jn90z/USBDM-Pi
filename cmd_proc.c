@@ -13,6 +13,7 @@
 #include "bdm.h"
 #include "security_qg8.h"
 #include "probe_diag.h"
+#include "wire_types.h"
 
 //! Options for the BDM
 //!
@@ -105,10 +106,20 @@ static uint8_t response_size = 1;
  *          command_buffer[0]    = result code, BDM_RC_OK => success, else failure error code\n
  *          command_buffer[1..N] = command results
  */
-uint8_t command_exec(uint8_t* command_buffer)
+uint8_t command_exec(uint8_t *command_buffer, size_t received_size, size_t capacity)
 {
-  uint8_t command_size = command_buffer[0];
-  BDMCommands command = command_buffer[1];
+  /* A short request can produce a full-size response. Validate backing
+   * storage and actual received length before accessing either wire byte. */
+  if (!command_buffer || capacity == 0) return 0;
+  if (capacity < MAX_COMMAND_SIZE || received_size < 2 ||
+      received_size > MAX_COMMAND_SIZE || received_size > capacity ||
+      command_buffer[0] != received_size) {
+    command_status = BDM_RC_ILLEGAL_PARAMS;
+    command_buffer[0] = (uint8_t)command_status;
+    return 1;
+  }
+  const size_t command_size = received_size;
+  const uint8_t command = command_buffer[1];
 
   // Default response size (maybe will be changed inside a function)
   response_size = 1;
@@ -117,32 +128,34 @@ uint8_t command_exec(uint8_t* command_buffer)
    * Confirmation is an operator assertion, not electrical target detection.
    * The existing preservation allowlist below remains unchanged. */
 #if USBDM_ENABLE_DIAGNOSTICS
-  if ((uint8_t)command == PROBE_DIAG_QUERY ||
-      (uint8_t)command == PROBE_DIAG_START ||
-      (uint8_t)command == PROBE_DIAG_STOP)
+  if (command == PROBE_DIAG_QUERY ||
+      command == PROBE_DIAG_START ||
+      command == PROBE_DIAG_STOP)
   {
     command_status = BDM_RC_ILLEGAL_PARAMS;
-    if ((uint8_t)command == PROBE_DIAG_QUERY && command_size == 2) {
+    if (command == PROBE_DIAG_QUERY && command_size == 2) {
       command_status = BDM_RC_OK;
       command_buffer[1] = 'P'; command_buffer[2] = 'D';
       command_buffer[3] = PROBE_DIAG_VERSION;
-      command_buffer[4] = probe_diag_active();
-      command_buffer[5] = probe_diag_mode();
+      bool running;
+      probe_diag_snapshot(&running, &command_buffer[5]);
+      command_buffer[4] = running ? 1u : 0u;
       response_size = 6;
-    } else if ((uint8_t)command == PROBE_DIAG_STOP && command_size == 2) {
+    } else if (command == PROBE_DIAG_STOP && command_size == 2) {
       probe_diag_stop();
       command_status = BDM_RC_OK;
-    } else if ((uint8_t)command == PROBE_DIAG_START && command_size == 4 &&
+    } else if (command == PROBE_DIAG_START && command_size == 4 &&
                command_buffer[2] <= PROBE_SYNC &&
                command_buffer[3] == PROBE_DIAG_CONFIRM) {
       command_status = probe_diag_active() ? BDM_RC_BUSY :
         (probe_diag_start(command_buffer[2]) ? BDM_RC_OK : BDM_RC_FAIL);
     }
-    command_buffer[0] = command_status;
+    command_buffer[0] = (uint8_t)command_status;
     return response_size;
   }
   if (probe_diag_active()) {
-    command_buffer[0] = command_status = BDM_RC_BUSY;
+    command_status = BDM_RC_BUSY;
+    command_buffer[0] = (uint8_t)command_status;
     return 1;
   }
 #endif
@@ -163,7 +176,7 @@ uint8_t command_exec(uint8_t* command_buffer)
     case CMD_USBDM_READ_DREG:
       minimum = 4; break;
     case CMD_USBDM_SET_OPTIONS:
-      minimum = 2 + sizeof(bdm_option); break;
+      minimum = 2u + USBDM_OPTIONS_WIRE_SIZE; break;
     case CMD_USBDM_WRITE_CONTROL_REG:
       minimum = 6; break;
     case CMD_USBDM_WRITE_REG:
@@ -179,7 +192,7 @@ uint8_t command_exec(uint8_t* command_buffer)
        (size_t)command_buffer[3] > (size_t)command_size - 8))
   {
     command_status = BDM_RC_ILLEGAL_PARAMS;
-    command_buffer[0] = command_status;
+    command_buffer[0] = (uint8_t)command_status;
     return 1;
   }
 
@@ -194,13 +207,13 @@ uint8_t command_exec(uint8_t* command_buffer)
         count == 0 || address + count > 0x10000u)
     {
       command_status = BDM_RC_ILLEGAL_PARAMS;
-      command_buffer[0] = command_status;
+      command_buffer[0] = (uint8_t)command_status;
       return 1;
     }
     if (command_buffer[2] != MS_Byte)
     {
       command_status = BDM_RC_FEATURE_NOT_SUPPORTED;
-      command_buffer[0] = command_status;
+      command_buffer[0] = (uint8_t)command_status;
       return 1;
     }
   }
@@ -232,7 +245,7 @@ uint8_t command_exec(uint8_t* command_buffer)
           command_buffer[3] == BDM_TARGET_VDD_OFF)
       {
         command_status = BDM_RC_OK;
-        command_buffer[0] = command_status;
+        command_buffer[0] = (uint8_t)command_status;
         return 1;
       }
       /* fall through */
@@ -244,13 +257,13 @@ uint8_t command_exec(uint8_t* command_buffer)
       /* fall through */
     default:
       command_status = BDM_RC_FEATURE_NOT_SUPPORTED;
-      command_buffer[0] = command_status;
+      command_buffer[0] = (uint8_t)command_status;
       return 1;
   }
 #endif
 
   bdm_clear_error();
-  switch((uint8_t)command)
+  switch(command)
   {
     case CMD_USBDM_GET_COMMAND_STATUS:  //0
     {
@@ -375,7 +388,7 @@ uint8_t command_exec(uint8_t* command_buffer)
   // Error replies contain status only, never partially populated data.
   if (command_status != BDM_RC_OK)
     response_size = 1;
-  command_buffer[0] = command_status;
+  command_buffer[0] = (uint8_t)command_status;
 
   return response_size;
 }
@@ -466,7 +479,7 @@ uint8_t _cmd_usbdm_get_capabilities(uint8_t* command_buffer)
 {
    // Copy BDM capabilities
    (void)memcpy(command_buffer+1, capabilities, sizeof(capabilities));
-   response_size = sizeof(capabilities) + 1;
+   response_size = (uint8_t)(sizeof(capabilities) + 1u);
 
    return BDM_RC_OK;
 }
@@ -482,8 +495,28 @@ uint8_t _cmd_usbdm_get_capabilities(uint8_t* command_buffer)
 //!
 uint8_t _cmd_usbdm_set_options(uint8_t* command_buffer) 
 {
-   // Copy BDM Options
-   (void)memcpy((uint8_t*)&bdm_option, command_buffer+2, sizeof(bdm_option));
+   /* Decode the legacy wire image, not the compiler's bitfield layout.
+    * The trailing padding byte is ignored. Preservation blocks this command. */
+   const uint8_t flags = command_buffer[2];
+   const uint8_t vdd = command_buffer[3];
+   const uint8_t clock = command_buffer[4];
+   const uint8_t reconnect = command_buffer[5];
+   if ((vdd != BDM_TARGET_VDD_OFF && vdd != BDM_TARGET_VDD_3V3 &&
+        vdd != BDM_TARGET_VDD_5V && vdd != BDM_TARGET_VDD_ENABLE &&
+        vdd != BDM_TARGET_VDD_DISABLE) ||
+       (clock != CS_DEFAULT && clock != CS_ALT && clock != CS_NORMAL) ||
+       reconnect > AUTOCONNECT_ALWAYS)
+       return BDM_RC_ILLEGAL_PARAMS;
+   bdm_option.cycleVddOnReset = (flags & 1u) != 0;
+   bdm_option.cycleVddOnConnect = (flags & 2u) != 0;
+   bdm_option.leaveTargetPowered = (flags & 4u) != 0;
+   bdm_option.guessSpeed = (flags & 8u) != 0;
+   bdm_option.useResetSignal = (flags & 16u) != 0;
+   bdm_option.targetVdd = vdd;
+   bdm_option.useAltBDMClock = clock;
+   bdm_option.autoReconnect = reconnect;
+   bdm_option.SBDFRaddress = usbdm_load_le16(command_buffer + 6);
+   memcpy(bdm_option.reserved, command_buffer + 8, sizeof(bdm_option.reserved));
    return BDM_RC_OK;
 }
 
@@ -531,7 +564,8 @@ uint8_t _cmd_usbdm_connect(void)
 //!
 uint8_t _cmd_usbdm_set_speed(uint8_t* command_buffer)
 {
-  uint16_t sync_value = *(uint16_t*)(command_buffer+2); // Save the new speed
+  const uint16_t sync_value = usbdm_load_le16(command_buffer + 2);
+  if (sync_value == 0) return BDM_RC_ILLEGAL_PARAMS;
   cable_status.sync_length = sync_value;
   cable_status.speed       = SPEED_USER_SUPPLIED; // User told us (even if it doesn't work!)
 
@@ -923,7 +957,7 @@ uint8_t _cmd_usbdm_read_mem(uint8_t* command_buffer)
     return security_status;
 #endif
 
-  response_size = count + 1;
+  response_size = (uint8_t)(count + 1u);
 
   if (mode & MS_FAST)
   {

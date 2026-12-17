@@ -11,10 +11,10 @@
 #if USBDM_ENABLE_DIAGNOSTICS
 static volatile bool active;
 static volatile uint8_t mode;
-static alarm_id_t alarm;
-static uint64_t deadline;
-static uint32_t interval;
-static bool level;
+static volatile alarm_id_t alarm;
+static volatile uint64_t deadline;
+static volatile uint32_t interval;
+static volatile bool level;
 
 /* Called only with IRQs masked or from the alarm IRQ. The GPIO is already SIO. */
 static void release_pin(void)
@@ -43,10 +43,19 @@ static int64_t diagnostic_alarm(alarm_id_t id, void *unused)
 bool probe_diag_active(void) { return active; }
 uint8_t probe_diag_mode(void) { return mode; }
 
+void probe_diag_snapshot(bool *running, uint8_t *current_mode)
+{
+    const uint32_t irq = save_and_disable_interrupts();
+    if (running) *running = active;
+    if (current_mode) *current_mode = mode;
+    restore_interrupts(irq);
+}
+
 bool probe_diag_start(uint8_t requested)
 {
-    if (requested > PROBE_SYNC || active) return false;
-    uint32_t irq = save_and_disable_interrupts();
+    if (requested > PROBE_SYNC) return false;
+    const uint32_t irq = save_and_disable_interrupts();
+    if (active) { restore_interrupts(irq); return false; }
     /* Park the BDM state machine, discard cached target timing, and transfer
      * ownership to SIO before any diagnostic output is enabled. */
     bdm_probe_release();
@@ -56,11 +65,12 @@ bool probe_diag_start(uint8_t requested)
     mode = requested;
     interval = requested == PROBE_1HZ ? 500000u :
                requested == PROBE_1KHZ ? 500u : 0u;
-    deadline = time_us_64() + PROBE_DIAG_MAX_US;
+    const uint64_t started = time_us_64();
+    deadline = started + PROBE_DIAG_MAX_US;
     active = true;
     /* Arm first. A full alarm pool must fail with the pin released. */
-    alarm = add_alarm_in_us(interval ? interval : PROBE_DIAG_MAX_US,
-                           diagnostic_alarm, NULL, false);
+    alarm = add_alarm_at(from_us_since_boot(started + (interval ? interval : PROBE_DIAG_MAX_US)),
+                         diagnostic_alarm, NULL, false);
     if (alarm <= 0) {
         release_pin();
         restore_interrupts(irq);

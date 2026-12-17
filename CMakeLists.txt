@@ -37,6 +37,11 @@ if(USBDM_ENABLE_DIAGNOSTICS)
 endif()
 target_include_directories(usbdm-pi PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 
+# Enforce interface correctness in project sources, not SDK implementation files.
+set(USBDM_OWN_C_SOURCES main.c functions.c pio_functions.c cmd_proc.c usbdm.c bdm.c usb_descriptors.c probe_diag.c)
+set_source_files_properties(${USBDM_OWN_C_SOURCES} PROPERTIES COMPILE_OPTIONS
+    "-Wall;-Wextra;-Wformat=2;-Wconversion;-Wsign-conversion;-Wshadow;-Wcast-align;-Wstrict-prototypes;-Wmissing-prototypes;-Werror=implicit-function-declaration;-Werror=incompatible-pointer-types;-Werror=int-conversion;-Werror=return-type;-Werror=strict-prototypes;-Werror=format")
+
 # The SDK's pioasm host utility generates instruction arrays and helpers.
 pico_generate_pio_header(usbdm-pi "${CMAKE_CURRENT_SOURCE_DIR}/bdm-data.pio")
 pico_generate_pio_header(usbdm-pi "${CMAKE_CURRENT_SOURCE_DIR}/bdm-sync.pio")

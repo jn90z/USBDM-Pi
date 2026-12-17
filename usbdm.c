@@ -54,7 +54,9 @@ bool usbdm_service_tx(void)
     size_t available = tud_vendor_write_available();
     if (available > remaining) available = remaining;
     if (available) {
-      tx_offset += tud_vendor_write(tx_buffer + tx_offset, available);
+      const size_t written = tud_vendor_write(tx_buffer + tx_offset, (uint32_t)available);
+      if (written > available) { tx_size = tx_offset = 0; return false; }
+      tx_offset += written;
       /* SDK 1.5.1 uses the legacy TinyUSB flush name. Newer TinyUSB
        * versions retain it as a compatibility alias. */
       tud_vendor_flush();
@@ -143,6 +145,7 @@ USBDM_ErrorCode receive_USB_command(void)
   size_t count = tud_vendor_read(packet, sizeof(packet));
   if (count == 0)
     return BDM_RC_BUSY;
+  if (count > sizeof(packet)) goto malformed;
 
   /* A nonzero prefix starts a request; zero marks a continuation.
    * Reject unexpected prefixes instead of combining unrelated commands.
@@ -173,8 +176,9 @@ USBDM_ErrorCode receive_USB_command(void)
 
   /* Dispatch only after all declared bytes have arrived. The command
    * dispatcher must independently validate command-specific arguments. */
+  const size_t received_size = command_size;
   reset_receive_state();
-  uint8_t response_size = command_exec(command_buffer);
+  uint8_t response_size = command_exec(command_buffer, received_size, sizeof(command_buffer));
   if (response_size == 0 || response_size > sizeof(command_buffer))
     goto malformed;
   send_USB_response(command_buffer, response_size);

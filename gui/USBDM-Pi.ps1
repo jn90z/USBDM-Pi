@@ -56,6 +56,7 @@ function Read-Image([string]$Path) {
     return ,$b
 }
 function Write-S19([byte[]]$Bytes,[string]$Path){
+    if($null -eq $Bytes -or $Bytes.Length -ne $script:FlashSize){throw 'Expected a complete flash image.'}
     $lines=New-Object 'System.Collections.Generic.List[string]'
     $lines.Add('S0030000FC')
     for($i=0;$i -lt $script:FlashSize;$i+=16){
@@ -76,7 +77,7 @@ function Get-FirmwareHash([byte[]]$Bytes){
 # ---------------------------------------------------------------------------
 # Pure security classifier: a transport failure is never evidence of security.
 # QG4 and QG8 share the 12-bit family identifier; confirm package marking separately.
-function Get-Qg8SecurityState($First,$Second){
+function Get-Qg8SecurityState([System.Collections.IDictionary]$First,[System.Collections.IDictionary]$Second){
     if(!$First.TransportOk -or !$Second.TransportOk){return 'UNKNOWN'}
     $id1=(($First.SDIDH -band 15) -shl 8) -bor $First.SDIDL
     $id2=(($Second.SDIDH -band 15) -shl 8) -bor $Second.SDIDL
@@ -164,6 +165,26 @@ public sealed class ProbeDiagnosticUsb : IDisposable {
     static void Check(int rc, string operation) {
         if (rc != 0) throw new InvalidOperationException(operation + " failed (libusb " + rc + ").");
     }
+    // Test the actual native calling conventions without opening any USB device.
+    public static long VerifyNativeAbi() {
+        IntPtr context=IntPtr.Zero, list=IntPtr.Zero;
+        Check(libusb_init(out context), "Diagnostic libusb init");
+        try {
+            long count=libusb_get_device_list(context,out list).ToInt64();
+            if(count<0) throw new InvalidOperationException("USB enumeration failed: "+count);
+            for(long i=0;i<count;i++) {
+                IntPtr dev=Marshal.ReadIntPtr(list,checked((int)(i*IntPtr.Size)));
+                byte[] descriptor=new byte[18];
+                int rc=libusb_get_device_descriptor(dev,descriptor);
+                if(rc==0 && (descriptor[0]!=18 || descriptor[1]!=1))
+                    throw new InvalidOperationException("Invalid device descriptor layout.");
+            }
+            return count;
+        } finally {
+            if(list!=IntPtr.Zero)libusb_free_device_list(list,1);
+            libusb_exit(context);
+        }
+    }
     public ProbeDiagnosticUsb() {
         IntPtr list = IntPtr.Zero;
         try {
@@ -185,14 +206,23 @@ public sealed class ProbeDiagnosticUsb : IDisposable {
             Dispose();throw;
         } finally {if(list!=IntPtr.Zero)libusb_free_device_list(list,1);}
     }
+    public static void ValidateRequest(byte[] request,int expected) {
+        // This adapter cannot send ordinary BDM commands, even outside the GUI.
+        if(request==null || request.Length<2 || request[0]!=request.Length ||
+           !((request.Length==2 && request[1]==0xe0 && expected==6) ||
+             (request.Length==2 && request[1]==0xe2 && expected==1) ||
+             (request.Length==4 && request[1]==0xe1 && request[2]<=5 && request[3]==0xa5 && expected==1)))
+            throw new ArgumentException("Invalid diagnostic request.");
+    }
     public byte[] Exchange(byte[] request,int expected) {
+        ValidateRequest(request,expected);
         if(!claimed)throw new InvalidOperationException("Probe not open.");
         int n;
         Check(libusb_bulk_transfer(handle,0x01,request,request.Length,out n,500),"Bulk OUT");
         if(n!=request.Length)throw new InvalidOperationException("Short USB request.");
         byte[] response=new byte[64];
         Check(libusb_bulk_transfer(handle,0x82,response,response.Length,out n,500),"Bulk IN");
-        if(n<1)throw new InvalidOperationException("Empty USB reply.");
+        if(n<1 || n>response.Length)throw new InvalidOperationException("Invalid USB reply length.");
         if(response[0]!=0)throw new InvalidOperationException("Probe rejected command (status "+response[0]+").");
         if(n!=expected)throw new InvalidOperationException("Unexpected diagnostic reply length.");
         Array.Resize(ref response,n);return response;
@@ -210,6 +240,19 @@ public sealed class ProbeDiagnosticUsb : IDisposable {
 if($SelfTest){
     Initialize-ProbeDiagnostic -CompileOnly
     if(!('ProbeDiagnosticUsb' -as [type])){throw 'Probe diagnostic interop compilation failed'}
+    [ProbeDiagnosticUsb]::ValidateRequest([byte[]]@(2,0xE0),6)
+    [ProbeDiagnosticUsb]::ValidateRequest([byte[]]@(4,0xE1,5,0xA5),1)
+    [ProbeDiagnosticUsb]::ValidateRequest([byte[]]@(2,0xE2),1)
+    foreach($bad in @(
+        @{Request=[byte[]]@(2,15);Expected=1},
+        @{Request=[byte[]]@(4,0xE1,6,0xA5);Expected=1},
+        @{Request=[byte[]]@(4,0xE1,1,0);Expected=1},
+        @{Request=[byte[]]@(2,0xE0);Expected=1}
+    )){
+        $rejected=$false
+        try{[ProbeDiagnosticUsb]::ValidateRequest($bad.Request,$bad.Expected)}catch{$rejected=$true}
+        if(!$rejected){throw 'Invalid diagnostic request accepted'}
+    }
     $p=Join-Path ([IO.Path]::GetTempPath()) (([guid]::NewGuid().ToString())+'.s19')
     try{
         $b=New-Object byte[] $script:FlashSize
@@ -264,15 +307,15 @@ $f.ClientSize=New-Object Drawing.Size(850,660)
 $f.StartPosition='CenterScreen'
 $f.FormBorderStyle='FixedDialog'
 $f.MaximizeBox=$false
-function Label($t,$x,$y){
+function Label([string]$t,[int]$x,[int]$y){
     $c=New-Object Windows.Forms.Label
     $c.Text=$t;$c.SetBounds($x,$y,810,24);$f.Controls.Add($c)
 }
-function Field($x,$y,$w,$v=''){
+function Field([int]$x,[int]$y,[int]$w,[string]$v=''){
     $c=New-Object Windows.Forms.TextBox
     $c.SetBounds($x,$y,$w,25);$c.Text=$v;$f.Controls.Add($c);return $c
 }
-function Button($t,$x,$y,$w,$action){
+function Button([string]$t,[int]$x,[int]$y,[int]$w,[scriptblock]$action){
     $c=New-Object Windows.Forms.Button
     $c.Text=$t;$c.SetBounds($x,$y,$w,32);$c.Tag=$action
     $c.Add_Click({param($sender,$e) try{& $sender.Tag}catch{[void][Windows.Forms.MessageBox]::Show($_.Exception.Message,'Operation failed')}})
@@ -301,7 +344,7 @@ Label 'USBDM Flash Programmer executable' 16 92
 $prog=Field 16 114 690 (Find-Tool @('HCS08_FlashProgrammer.exe','UsbdmFlashProgrammer.exe','FlashProgrammer.exe'))
 Label 'Local flash image (BIN or Motorola S-record)' 16 144
 $image=Field 16 166 690
-function Browse($field,$filter){
+function Browse([Windows.Forms.TextBox]$field,[string]$filter){
     $d=New-Object Windows.Forms.OpenFileDialog
     $d.Filter=$filter
     try{if($d.ShowDialog() -eq 'OK'){$field.Text=$d.FileName}}finally{$d.Dispose()}
@@ -318,12 +361,12 @@ $replacement.SetBounds(16,226,820,24);$f.Controls.Add($replacement)
 $log=New-Object Windows.Forms.TextBox
 $log.Multiline=$true;$log.ReadOnly=$true;$log.ScrollBars='Vertical'
 $log.SetBounds(16,440,814,204);$f.Controls.Add($log)
-function Log($t){$log.AppendText(("{0:HH:mm:ss} {1}" -f (Get-Date),$t)+[Environment]::NewLine)}
-function Check-Tool($p){
+function Log([string]$t){$log.AppendText(("{0:HH:mm:ss} {1}" -f (Get-Date),$t)+[Environment]::NewLine)}
+function Check-Tool([string]$p){
     if(!(Test-Path -LiteralPath $p -PathType Leaf) -or [IO.Path]::GetExtension($p) -ne '.exe'){throw 'Select installed executable'}
     if(!$ack.Checked){throw 'Confirm wiring and power first'}
 }
-function Run-Flash($mode){
+function Run-Flash([ValidateSet('program','verify')][string]$mode){
     Check-Tool $prog.Text
     if(!$replacement.Checked){throw 'Replacement target only'}
     $b=Read-Image $image.Text

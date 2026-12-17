@@ -1,3 +1,6 @@
+#ifndef USBDM_PI_BDM_OPTIONS_H
+#define USBDM_PI_BDM_OPTIONS_H
+#include <stdint.h>
 //! Internal Target Voltage supply selection
 //!
 typedef enum  {
@@ -160,3 +163,5 @@ typedef struct {
    uint16_t            wait64_cnt;     //!< Time for 64 BDM cycles in bus cycles of the MCU divided by N
    uint8_t             bdmpprValue;    //!< BDMPPR value for HCS12
 } CableStatus_t;
+
+#endif /* USBDM_PI_BDM_OPTIONS_H */

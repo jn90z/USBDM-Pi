@@ -1,3 +1,6 @@
+#ifndef USBDM_PI_USBDM_H
+#define USBDM_PI_USBDM_H
+
 #include <stdbool.h>
 #include <stdint.h> // Fixed-width USB protocol types (independent of include order).
 //==========================================================================================
@@ -208,3 +211,5 @@ USBDM_ErrorCode send_USB_error_response(USBDM_ErrorCode code, uint8_t size);
 void usbdm_reset_session(void);
 /** Progress queued USB response; true while bytes remain outstanding. */
 bool usbdm_service_tx(void);
+
+#endif /* USBDM_PI_USBDM_H */

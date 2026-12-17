@@ -1,3 +1,6 @@
+#ifndef USBDM_PI_FUNCTIONS_H
+#define USBDM_PI_FUNCTIONS_H
+
 #include <stdio.h>
 #include "pico/stdlib.h"
 #include <stdlib.h>
@@ -5,32 +8,31 @@
 #include <math.h>
 
 // Count how many commands are in a given string
-uint count_commands(char *command_str, char delimiter);
+size_t count_commands(const char *command_str, char delimiter);
 
-uint count_char(char *str, char c);
+size_t count_char(const char *str, char c);
 
-bool is_input_data_valid(char *str);
+bool is_input_data_valid(const char *str);
 
-bool is_output_data_valid(char *str);
+bool is_output_data_valid(const char *str);
 
 // Convert from string to hexadecimal
-uint convert_to_hex(char *str);
+bool convert_to_hex(const char *str, uint32_t *value);
 
 // Convert a char rapresenting a hex value to an int rapresenting a decimal value
 int hex2int(char ch);
 
-uint nibble2byte(uint nibble_1, uint nibble_2);
+bool nibble2byte(uint nibble_1, uint nibble_2, uint8_t *value);
 
-uint array2dec(uint *array, uint length, bool reversed);
+bool array2dec(const uint *array, size_t length, bool reversed, uint32_t *value);
 
 // Return whether a command is valid or not
 bool is_command_valid(uint command);
 
-// Determine when delay cycles should take place
-uint get_delay_position(uint command);
-
 // Get string from stdio
-void get_string(char *buffer);
+bool get_string(char *buffer, size_t capacity);
 
 // Check if command is SYNC
-bool is_command_sync(char *token);
+bool is_command_sync(const char *token);
+
+#endif /* USBDM_PI_FUNCTIONS_H */

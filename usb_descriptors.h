@@ -25,7 +25,8 @@
 #ifndef USB_DESCRIPTORS_H_
 #define USB_DESCRIPTORS_H_
 
-#endif /* USB_DESCRIPTORS_H_ */
+#include <stdint.h>
+#include "tusb.h"
 
 //--------------------------------------------------------------------+
 // IDs
@@ -117,7 +118,4 @@ enum StringIds {
    s_number_of_string_descriptors
 };
 
-
-
-
-     
+#endif /* USB_DESCRIPTORS_H_ */

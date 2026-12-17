@@ -13,11 +13,19 @@ $path=(Resolve-Path -LiteralPath $Library).ProviderPath
 $gui=Join-Path (Split-Path -Parent $PSScriptRoot) 'gui/USBDM-Pi.ps1'
 # Extract only the C# declaration template, not GUI code or target operations.
 $source=[IO.File]::ReadAllText($gui)
-$begin=$source.IndexOf('using System;')
-$end=$source.IndexOf([Environment]::NewLine+'"@',$begin)
-if($end -lt 0){$end=$source.IndexOf([char]10+'"@',$begin)}
-if($begin -lt 0 -or $end -le $begin){throw 'Native declaration template missing'}
-$declarations=$source.Substring($begin,$end-$begin).TrimEnd()
+function Get-InteropTemplate([string]$ClassName) {
+    # Anchor to the class, not the first C# here-string in the GUI.
+    $class=$source.IndexOf('class '+$ClassName+' ',[StringComparison]::Ordinal)
+    if($class -lt 0){$class=$source.IndexOf('class '+$ClassName+' {',[StringComparison]::Ordinal)}
+    if($class -lt 0){throw "Native declaration class missing: $ClassName"}
+    $begin=$source.LastIndexOf('using System;',$class,[StringComparison]::Ordinal)
+    if($begin -lt 0){throw "Native declaration start missing: $ClassName"}
+    $end=$source.IndexOf([Environment]::NewLine+'"@',$class)
+    if($end -lt 0){$end=$source.IndexOf([char]10+'"@',$class)}
+    if($end -le $begin){throw "Native declaration end missing: $ClassName"}
+    return $source.Substring($begin,$end-$begin).TrimEnd()
+}
+$declarations=Get-InteropTemplate 'Hcs08Native'
 $declarations=$declarations.Replace('$escaped',$path.Replace('"','""'))
 $declarations=[regex]::Replace($declarations,'__ABI_(\d+)__',{param($match) if([IntPtr]::Size -eq 4){return '@'+$match.Groups[1].Value};return ''})
 # Private runner process, explicit vendor directory, no global PATH changes.
@@ -54,4 +62,13 @@ try{
         }
     }
 }
+# The diagnostic class uses the separately pinned libusb DLL in the same
+# approved runtime directory. Verify init/list/descriptor/free/exit on this
+# architecture without claiming an interface or issuing any USB command.
+$usbPath=Join-Path (Split-Path -Parent $path) 'libusb-1.0.dll'
+if(!(Test-Path -LiteralPath $usbPath -PathType Leaf)){throw 'Diagnostic libusb missing'}
+$usbDeclarations=(Get-InteropTemplate 'ProbeDiagnosticUsb').Replace('$escaped',$usbPath.Replace('"','""'))
+Add-Type -TypeDefinition $usbDeclarations
+$usbCount=[ProbeDiagnosticUsb]::VerifyNativeAbi()
+Write-Output "Diagnostic libusb ABI smoke test: enumerated $usbCount USB devices; none opened."
 Write-Output 'Native target-free smoke test completed.'

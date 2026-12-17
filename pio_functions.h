@@ -1,3 +1,6 @@
+#ifndef USBDM_PI_PIO_FUNCTIONS_H
+#define USBDM_PI_PIO_FUNCTIONS_H
+
 #include <stdio.h>
 #include "pico/stdlib.h"
 #include <stdlib.h>
@@ -55,3 +58,5 @@ bool do_bdm_command(PIO pio, uint sm, uint data, uint tx_bit, uint rx_bit, uint 
 
 // Do the SYNC command
 uint sync(PIO pio, uint sm, float pio_freq);
+
+#endif /* USBDM_PI_PIO_FUNCTIONS_H */

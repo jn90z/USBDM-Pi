@@ -73,12 +73,12 @@ void bdm_probe_release(void) { bdm_abort(); }
 static uint8_t data_buffer[MAX_BDM_COMMAND_SIZE];
 
 // Build word data from data_buffer
-uint _make_data()
+static uint32_t make_data(void)
 {
-    uint data = 0;
+    uint32_t data = 0;
     uint8_t byte_count = data_buffer[TX_BYTE_COUNT];
 
-    for (int i=COMMAND; i<byte_count+COMMAND; i++)
+    for (size_t i = COMMAND; i < (size_t)byte_count + COMMAND; ++i)
     {
         data = data_buffer[i] | (data<<BYTE);
     }
@@ -98,7 +98,7 @@ uint _make_data()
 //! @return
 //!     Received data
 //!
-uint bdm_command_exec(void)
+uint32_t bdm_command_exec(void)
 {
     if (transport_failed)
         return 0;
@@ -127,10 +127,16 @@ uint bdm_command_exec(void)
         is_bdm_data_init = true;
     }
 
-    // Make data based on bytes in data_buffer
-    uint data = _make_data();
-    uint8_t tx_bit_count = data_buffer[TX_BYTE_COUNT]*BYTE;
-    uint8_t rx_bit_count = data_buffer[RX_BYTE_COUNT]*BYTE;
+    // Validate the internal descriptor before reading or shifting its words.
+    const uint8_t tx_bytes = data_buffer[TX_BYTE_COUNT];
+    const uint8_t rx_bytes = data_buffer[RX_BYTE_COUNT];
+    if (tx_bytes == 0 || tx_bytes > MAX_BDM_COMMAND_SIZE - COMMAND || rx_bytes > 2u) {
+        bdm_abort();
+        return 0;
+    }
+    const uint32_t data = make_data();
+    const uint tx_bit_count = (uint)tx_bytes * BYTE;
+    const uint rx_bit_count = (uint)rx_bytes * BYTE;
 
     if (!do_bdm_command(pio, sm, data, tx_bit_count, rx_bit_count, pio_offset)) {
         bdm_abort();
@@ -143,7 +149,7 @@ uint bdm_command_exec(void)
         return 0;
     }
 
-    uint received_data = 0;
+    uint32_t received_data = 0;
     // Read data from rx fifo
     if(!pio_sm_is_rx_fifo_empty(pio, sm))
     {
