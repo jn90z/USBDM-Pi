@@ -1,4 +1,5 @@
 #include <stdbool.h>
+#include <stdint.h> // Fixed-width USB protocol types (independent of include order).
 //==========================================================================================
 // List of commands
 
